@@ -6,7 +6,7 @@ const DEF_CATS = {
 const blank = () => addReady({ version:2, currency:'৳', tx:[], budgets:{}, goals:[], worth:[], recurring:[], bills:[], loans:[], deposits:[],
   accounts:[{id:'cash',name:'Cash',kind:'cash',opening:0}], cats:JSON.parse(JSON.stringify(DEF_CATS)) });
 const TABS = [['Dashboard','◉'],['Transactions','⇄'],['Accounts','▣'],['Budgets','◔'],['Bills & recurring','↻'],['Savings goals','★'],['DPS & FDR','◈'],['Lent & borrowed','⇅'],['Assets & debts','◆'],['Insights','◎'],['Calculators','∑'],['Reports','▤'],['Settings','⚙']];
-let db = blank(), tab = 'Dashboard', month = iso(new Date()).slice(0,7), hasPin = false, isLocked = false;
+let db = blank(), tab = 'Dashboard', month = iso(new Date()).slice(0,7), hasPin = false, isLocked = true;   // locked until start() has the data or shows the login
 let filter = {q:'',from:'',to:'',account:'',type:'',cat:'',page:0};
 
 const today = () => iso(new Date());
@@ -194,6 +194,7 @@ let idle; const poke = () => { clearTimeout(idle); idle = setTimeout(lockNow, 5*
 
 let logosReady = false;
 async function start(){
+  document.documentElement.dataset.theme ||= localStorage.getItem('finance-manager-look') || 'jar';
   if (!logosReady){ logosReady = true; try { setLogos(await window.store.logos()); } catch(e) { /* the built-in icons still work */ } }
   await readLogin(); if (needsLogin()) return loginScreen();
   await window.store.profile(session ? session.id : '');
