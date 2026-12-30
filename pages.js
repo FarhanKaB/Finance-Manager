@@ -323,11 +323,11 @@ function wireTx(t){
   const from = el('account'), to = el('to'), box = document.createElement('div'); box.className = 'move';
   box.innerHTML = '<button type="button">⇅ Swap From and To</button><p class="mute"></p>'; to.closest('label').after(box);
   const showMove = () => { const on = el('type').value==='transfer', person = PEOPLE[el('how')?.value]; box.style.display = on||person?'':'none'; box.querySelector('button').style.display = on?'':'none'; from.closest('label').firstChild.data = on?'From account':!person?'Account':person[0]==='expense'?'Paid from':'Received in';
-    const n = +el('amount').value||0, bal = balances(); if (t.id && t.type==='transfer' && !('freq' in t)){ bal[t.account]=round(bal[t.account]+t.amount); bal[t.to]=round(bal[t.to]-t.amount); }
-    const line = (s,d) => { const now = bal[s.value]||0, then = round(now+d), name = s.value.startsWith('new:')?'New account':acctName(s.value); return `${esc(name)}: ${money(now)}${n?` → <b class="${then<0&&acct(s.value)?.kind!=='card'?'bad':''}">${money(then)}</b>`:''}`; };
-    box.querySelector('p').innerHTML = person ? line(from,person[0]==='expense'?-n:n) : from.value===to.value && !from.value.startsWith('new:') ? 'Choose two different accounts.' : line(from,-n)+'<br>'+line(to,n); };
+    const n = +el('amount').value||0, cost = +el('fee')?.value||0, bal = balances(); if (t.id && t.type==='transfer' && !('freq' in t)){ const old = feeOf(t); if (old) bal[old.account]=round(bal[old.account]+old.amount); bal[t.account]=round(bal[t.account]+t.amount); bal[t.to]=round(bal[t.to]-t.amount); }
+    const line = (s,d) => { const now = bal[s.value]||0, then = round(now+d), name = s.value.startsWith('new:')?'New account':acctName(s.value); return `${esc(name)}: ${money(now)}${d?` → <b class="${then<0&&acct(s.value)?.kind!=='card'?'bad':''}">${money(then)}</b>`:''}`; };
+    box.querySelector('p').innerHTML = person ? line(from,(person[0]==='expense'?-n:n)-cost) : from.value===to.value && !from.value.startsWith('new:') ? 'Choose two different accounts.' : line(from,-n-cost)+'<br>'+line(to,n); };
   box.querySelector('button').onclick = () => { [from.value,to.value] = [to.value,from.value]; for (const s of [from,to]) s.dispatchEvent(new Event('change')); };
-  for (const s of [from,to]) s.addEventListener('change',showMove); el('amount').addEventListener('input',showMove);
+  for (const s of [from,to]) s.addEventListener('change',showMove); el('amount').addEventListener('input',showMove); el('fee')?.addEventListener('input',showMove);
   el('type').onchange=()=>{ type(); showMove(); }; el('category').onchange=subs; type(); showMove();
 }
 function cleanTx(v){
@@ -337,20 +337,31 @@ function cleanTx(v){
 }
 // an older entry keeps the logo it had until its category or subcategory is changed
 const keepBrand = (old,v) => !v.sub && v.category===old.category && old.brand || '';
+// A bank fee or service charge is kept as its own expense, linked to its entry by feeOf, so balances, budgets and reports count it.
+const feeOf = t => t.id && db.tx.find(x=>x.feeOf===t.id);
+const feeNote = t => 'Fee for '+(t.note||(t.type==='transfer'?acctName(t.account)+' to '+acctName(t.to):t.category));
+function saveFee(t,amount,before){
+  const old = feeOf(t); if (!amount){ if (old) db.tx = db.tx.filter(x=>x!==old); return; }
+  const sub = t.type==='transfer'?'Transfer fee':'Service charge';
+  if (!old) db.cats.expense[CHARGES] ||= [...CHARGE_SUBS];
+  put(db.tx,{type:'expense',category:CHARGES,sub,auto:t.auto,brand:'',...old,id:old?old.id:t.id+'-fee',feeOf:t.id,amount,account:t.account,date:t.date,note:!old||old.note===before?feeNote(t):old.note});
+}
 function editTx(t={type:'expense',date:today(),account:db.accounts[0].id},id=''){
-  const moving = t.type==='transfer';
+  const moving = t.type==='transfer', isFee = !!t.feeOf, feeBefore = t.id ? feeNote(t) : '';
   ask(moving?(t.id?'Edit moved money':'Move money'):t.id?'Edit transaction':'New transaction', [...(moving&&!t.id?[{name:'how',label:'What happened?',value:howOf(t.account,t.to),options:howOpts()},{name:'person',label:'Who',value:''},{name:'loan',label:'Which one?',options:[]}]:[]),...txFields(t),
+    ...(isFee?[]:[{name:'fee',label:'Bank fee / service charge (optional)',type:'number',min:0,value:feeOf(t)?.amount,optional:true}]),
     {name:'date',label:'Date',type:'date',value:t.date},{name:'note',label:'Note (optional)',value:t.note,optional:true}
-  ], v => { const person = PEOPLE[v.how], who = (v.person||'').trim(), loan = LOAN_HOW[v.how], old = loan?.[1] && db.loans.find(l=>l.id===v.loan); delete v.how; delete v.person; delete v.loan;
+  ], v => { const cost = round(+v.fee||0); delete v.fee; const person = PEOPLE[v.how], who = (v.person||'').trim(), loan = LOAN_HOW[v.how], old = loan?.[1] && db.loans.find(l=>l.id===v.loan); delete v.how; delete v.person; delete v.loan;
     if (loan){ const amount = +v.amount; if (!loan[1] && !who) return 'Type the name of the person.';
       if (loan[1]){ if (!old) return 'Choose who it is for.'; if (amount>owing(old)) return 'That is more than what is outstanding.'; old.payments.push({amount,date:v.date,account:v.account,...(v.note.trim()?{note:v.note.trim()}:{})}); }
       else db.loans.push({id:uid(),dir:loan[0],person:who,amount,date:v.date,account:v.account,note:v.note.trim(),payments:[]});
+      if (cost) saveFee({id:uid(),type:'loan',account:v.account,date:v.date,note:'loan · '+(old?old.person:who)},cost);
       month=v.date.slice(0,7); return; }
     if (person && !who) return 'Type the name of the person.';
     if (!cleanTx(v)) return 'Choose two different accounts.';
     if (person){ v.note = person[2]+' '+who+(v.note.trim()?' · '+v.note.trim():''); if (v.category===person[1]) db.cats[person[0]][person[1]] ||= []; }
-    put(db.tx,{...v,id:t.id||uid(),auto:t.auto,rec:t.rec,brand:keepBrand(t,v)}); month=v.date.slice(0,7); });
-  wireTx(t); if (moving && !t.id) wireHow(id);
+    const saved = {...v,id:t.id||uid(),auto:t.auto,rec:t.rec,brand:keepBrand(t,v),...(isFee?{feeOf:t.feeOf}:{})}; put(db.tx,saved); if (!isFee) saveFee(saved,cost,feeBefore); month=v.date.slice(0,7); });
+  wireTx(t); if (isFee) $('#form [data-f=type]').style.display = 'none'; if (moving && !t.id) wireHow(id);
 }
 function editRecurring(r={type:'expense',start:today(),account:db.accounts[0].id,freq:'monthly'}){
   ask(r.id?'Edit recurring entry':'New recurring entry', [...txFields(r),
@@ -682,7 +693,7 @@ document.addEventListener('click', async e => {
     if (verb==='edit') form(find(db[key]));
     if (verb==='del'){
       if (kind==='account' && (db.accounts.length===1 || [...db.tx,...db.recurring,...db.bills,...db.loans.flatMap(l=>[l,...l.payments]),...db.deposits.flatMap(d=>[d,...d.payments,d.closed||{}])].some(x=>x.account===id||x.to===id))) return say('This account is in use, so it cannot be deleted.');
-      if (sure('Delete this item?')){ db[key]=db[key].filter(x=>x.id!==id); commit(); }
+      if (sure(kind==='tx' && feeOf({id}) ? 'Delete this entry and its bank fee?' : 'Delete this item?')){ db[key]=db[key].filter(x=>x.id!==id && !(kind==='tx' && x.feeOf===id)); commit(); }
     }
   }
   if (act==='new-dps' || act==='new-fdr') editDeposit({kind:act.slice(4),account:(db.accounts.find(a=>a.kind==='bank')||db.accounts[0]).id});
