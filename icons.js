@@ -64,7 +64,7 @@ const brandFrom = text => { const t = String(text || '').trim().toLowerCase(); i
   return (all.find(([k, n]) => k === t || n.toLowerCase() === t || n.toLowerCase().replace(/ \(.*\)$/, '') === t || (n.match(/\((.*)\)/) || [])[1]?.toLowerCase() === t) || [''])[0]; };
 // general icons, only from the subcategory the person chose
 const NAMED = [[/netflix/i,'netflix'],[/youtube/i,'youtube'],[/spotify/i,'spotify'],[/apple|icloud/i,'apple'],[/google/i,'google'],[/\bgas\b/i,'gas'],[/water/i,'water'],[/internet|wi-?fi|broadband/i,'internet'],[/electric|\bdesco\b|\bdpdc\b/i,'power'],[/mobile|recharge/i,'phone']];
-const CAT_ICON = { Internet:'internet', 'Mobile recharge':'phone', 'Sent to someone':'transfer', 'Received from someone':'transfer' };
+const CAT_ICON = { 'Bank charges':'Accounts', Internet:'internet', 'Mobile recharge':'phone', 'Sent to someone':'transfer', 'Received from someone':'transfer' };
 const pick = x => { const n = subLogo(x.sub) || (hasLogo(x.brand) ? x.brand : ''); return n ? 'logo:' + n : picOf(x.sub || '') ? x.sub : (NAMED.find(([r]) => r.test(x.sub || '')) || [0, x.category])[1]; };
 // adds the ready-made subcategories once, so one the person deletes does not come back
 const VEHICLES = ['Bus','CNG','Rickshaw','Taxi','Car','Motorcycle','Bicycle','Train','Metro rail','Launch','Flight','Truck','Parking','Toll'];
@@ -83,8 +83,14 @@ function addShops(d) {
     for (const r of d.imports || []) { const i = r.cats?.expense?.[c]; if (i?.subs) i.subs = i.subs.filter(s => !names.some(n => low(n) === low(s))); }   // removing a CSV file must not take these away
   }
 }
+// bank fees and service charges have their own category; added once, so it stays away when the person deletes it
+const CHARGES = 'Bank charges', CHARGE_SUBS = ['Transfer fee','Service charge','Card fee','Account maintenance','Excise duty'];
+function addCharges(d) {
+  if (d.charges) return; d.charges = 1; const cats = d.cats.expense, c = Object.keys(cats).find(n => n.toLowerCase() === CHARGES.toLowerCase()), list = c ? cats[c] : cats[CHARGES] = [];
+  for (const n of CHARGE_SUBS) if (!list.some(x => x.toLowerCase() === n.toLowerCase())) list.push(n);
+}
 function addReady(d) {
-  addVehicles(d); addShops(d); if (d.ready) return d; d.ready = 1; const low = t => t.toLowerCase(), cats = d.cats.expense;
+  addVehicles(d); addShops(d); addCharges(d); if (d.ready) return d; d.ready = 1; const low = t => t.toLowerCase(), cats = d.cats.expense;
   for (const [g, l] of Object.entries(BRANDS)) {
     const c = Object.keys(cats).find(n => low(n) === low(g)) || g, list = cats[c] ||= [];
     for (const n of Object.values(l)) if (!list.some(x => low(x) === low(n))) list.push(n);
