@@ -1,0 +1,8 @@
+dist/
+node_modules/
+.wrangler/
+.env*
+.dev.vars
+# never upload money backups
+*backup*.json
+*.csv
