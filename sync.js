@@ -1,6 +1,35 @@
 'use strict';
 // Online sync. Each person's data is locked here with their sync password (AES-GCM) before it is uploaded,
 // so the server only ever holds locked data. Changes made on two devices are combined entry by entry.
+//
+// WHAT HAPPENS IN THE DATABASE (Supabase). The tables and rules are made by "Database/SUPABASE SETUP.sql".
+//   vaults         One row for each person: their newest data. "data" is { v, salt, iv, body }, "version" goes up by 1 on every save.
+//   vault_history  Old copies, for safety. The app never reads or writes this table. The database fills it by itself.
+//   user_keys      The keys that let new people in. Only the owner can see it, on the Supabase website.
+//
+// A save, step by step:
+//   1. An entry changes. About 3 seconds later now() runs, then round(). It also looks for changes every 90 seconds.
+//   2. round() asks for the online version number. If the online copy is newer, it is downloaded, opened and combined first.
+//   3. lock() turns ALL the data into text, makes it smaller (gzip), then locks it with the sync password.
+//      This order matters: locked data looks random, so it cannot be made smaller afterwards.
+//   4. The WHOLE locked file replaces "data" in the person's row in vaults. It is one file, not one row for each entry,
+//      so the entries cannot be read or searched with SQL. Without the sync password nobody can open them.
+//   5. Before that save, the trigger vault_before_save() in the database
+//        - refuses it if another device saved first (then round() gets those changes and tries again),
+//        - puts the copy from before the save in vault_history,
+//        - deletes extra old copies: it keeps the last one of each day, for the 5 newest days (Bangladesh time).
+//      Databases set up before 1 January 2027 kept the last 20 saves until the new query is run once. To see which one
+//      is there: select prosrc from pg_proc where proname = 'vault_before_save';
+//
+// Size: 8,000 made-up entries take about 0.19 MB online, and took about 1.85 MB before gzip.
+// Deleting a person in Authentication > Users also deletes their rows in vaults and vault_history.
+//
+// BEFORE YOU CHANGE THIS FILE
+//   - Never change how v 1 or v 2 is locked or opened: data that is already online could not be opened any more.
+//     For a new format use v 3, and keep open() able to read 1 and 2.
+//   - The database accepts only the four fields v, salt, iv and body, and less than 5 MB.
+//   - Update the PC and the web version together. An older app refuses a newer format and stops syncing, but changes nothing.
+//   - Never save sync passwords or readable data online, and never put a secret or service_role key in the app.
 const Sync = (() => {
   const OWN = ['theme', 'iconStyle'];   // each device keeps its own look
   const enc = new TextEncoder(), dec = new TextDecoder();
@@ -95,22 +124,30 @@ const Sync = (() => {
   }
   const newSalt = () => b64(crypto.getRandomValues(new Uint8Array(16)));
   const aes = k => crypto.subtle.importKey('raw', un64(k), 'AES-GCM', false, ['encrypt', 'decrypt']);
-  const owner = id => enc.encode('finance-manager|1|' + id);
+  const owner = (id, v) => enc.encode('finance-manager|' + v + '|' + id);
+  // v 2 is made smaller (gzip) before it is locked; v 1 is not. Both can be opened. A browser without gzip still saves v 1.
+  // To see it in Supabase: select version, data->>'v' as v, octet_length(data->>'body') as size from public.vaults;
+  const canZip = () => typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
+  const through = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
   async function lock(content, k, salt, id) {
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const body = b64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: owner(id) }, await aes(k), enc.encode(JSON.stringify(content)))));
+    const iv = crypto.getRandomValues(new Uint8Array(12)), v = canZip() ? 2 : 1, plain = enc.encode(JSON.stringify(content));
+    const body = b64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: owner(id, v) }, await aes(k), v === 2 ? await through(plain, new CompressionStream('gzip')) : plain)));
     if (body.length > 4900000) throw new Error('Your data is too big to sync.');
-    return { v: 1, salt, iv: b64(iv), body };
+    return { v, salt, iv: b64(iv), body };
   }
   async function open(box, k, id) {
-    if (box.v !== 1) throw new Error('This online copy needs a newer version of the app.');
-    let c; try { c = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un64(box.iv), additionalData: owner(id) }, await aes(k), un64(box.body)))); }
+    if (box.v !== 1 && box.v !== 2) throw new Error('This online copy needs a newer version of the app.');
+    if (box.v === 2 && !canZip()) throw new Error('This browser is too old to open your online copy. Update the browser, then try again.');
+    let bytes, c; try { bytes = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un64(box.iv), additionalData: owner(id, box.v) }, await aes(k), un64(box.body))); }
     catch (e) { throw Object.assign(new Error('Wrong sync password.'), { wrongKey: true }); }
-    if (!valid(c.db)) throw new Error('The online copy could not be read. Nothing was changed.');
+    try { c = JSON.parse(dec.decode(box.v === 2 ? await through(bytes, new DecompressionStream('gzip')) : bytes)); } catch (e) { c = null; }
+    if (!c || !valid(c.db)) throw new Error('The online copy could not be read. Nothing was changed.');
     return c;
   }
 
   // ---------- server ----------
+  // The only place that reads or changes the data online. It uses only the table vaults, and only the row of the person who is logged in:
+  // GET reads the row, POST makes it the first time, PATCH saves over it (this starts the trigger vault_before_save).
   async function rest(query, { method = 'GET', body } = {}, retry = true) {
     const token = await accessToken(); if (!token) throw Object.assign(new Error('Log in again to sync.'), { login: true });
     let r; try {
