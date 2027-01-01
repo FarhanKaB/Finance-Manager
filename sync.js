@@ -46,9 +46,9 @@ const Sync = (() => {
   // ---------- combining two devices ----------
   // base: what both had at the last sync, l: this device, r: the online copy. newer(path) says if this device changed it last.
   const TOGETHER = [['type', 'category', 'sub', 'account', 'to', 'brand', 'shop', 'via'], ['start', 'first', 'freq', 'count', 'due']];   // fields that only make sense as a set
-  function keyed(list) {
+  function keyed(list, byDate) {   // a DPS has one instalment for each date, even when each device recorded it from another account
     const n = new Map(), m = new Map();
-    for (const x of list) { const id = isObj(x) && x.id !== undefined ? 'id:' + x.id : canon(x), c = (n.get(id) || 0) + 1; n.set(id, c); m.set(id + '#' + c, x); }
+    for (const x of list) { const id = isObj(x) && x.id !== undefined ? 'id:' + x.id : byDate && isObj(x) ? 'date:' + x.date : canon(x), c = (n.get(id) || 0) + 1; n.set(id, c); m.set(id + '#' + c, x); }
     return m;
   }
   function one(b, l, r, path, newer) {
@@ -56,7 +56,7 @@ const Sync = (() => {
     if (same(b, l)) return r;
     if (l === undefined || r === undefined) return l === undefined ? r : l;   // changed on one device, deleted on the other: keep it
     if (Array.isArray(l) && Array.isArray(r)) {
-      const B = keyed(Array.isArray(b) ? b : []), L = keyed(l), R = keyed(r), out = [];
+      const byDate = path.startsWith('deposits:'), B = keyed(Array.isArray(b) ? b : [], byDate), L = keyed(l, byDate), R = keyed(r, byDate), out = [];
       for (const k of new Set([...L.keys(), ...R.keys()])) {
         const x = L.get(k) ?? R.get(k), v = one(B.get(k), L.get(k), R.get(k), !path.includes(':') && isObj(x) && x.id !== undefined ? path + ':' + x.id : path, newer);
         if (v !== undefined) out.push(v);
@@ -77,7 +77,7 @@ const Sync = (() => {
     }
     return out;
   }
-  const users = d => [...d.tx, ...d.recurring, ...d.bills, ...d.loans.flatMap(x => [x, ...x.payments]), ...d.deposits.flatMap(x => [x, ...x.payments, x.closed || {}])];
+  const users = d => [...d.tx, ...d.recurring.flatMap(x => [x, x.next || {}]), ...d.bills, ...d.loans.flatMap(x => [x, ...x.payments]), ...d.deposits.flatMap(x => [x, x.next || {}, ...x.payments, x.closed || {}])];
   // The budget is one amount split by %. When both devices changed it, the amount and the shares are combined,
   // not the taka limits, so the shares cannot add up to more than 100%.
   function mergeBudget(m, base, l, r, newer) {
@@ -113,7 +113,7 @@ const Sync = (() => {
     }
     if (!m.accounts.length) m.accounts.push(clone(base.accounts[0]));
     const was = (d, t, c) => Object.hasOwn(base.cats[t], c) && !Object.hasOwn(d.cats[t], c), known = new Set(base.tx.map(t => t.id));
-    for (const t of m.tx) if (!known.has(t.id) && m.cats[t.type] && !Object.hasOwn(m.cats[t.type], t.category) && (was(l, t.type, t.category) !== was(r, t.type, t.category))) m.cats[t.type][t.category] = clone(base.cats[t.type][t.category]);
+    for (const t of m.tx) if (!known.has(t.id)) { const k = kindOf(t); if (m.cats[k] && !Object.hasOwn(m.cats[k], t.category) && was(l, k, t.category) !== was(r, k, t.category)) m.cats[k][t.category] = clone(base.cats[k][t.category]); }
     return m;
   }
 
