@@ -268,7 +268,17 @@ const signed = t => (t.type==='income'?'+':t.type==='expense'?'-':'')+money(t.am
 const sortOf = t => t.type==='transfer' ? 'Between your accounts' : [t.category,t.sub].filter(x=>x && x!==nameOf(t)).join(' › ') || ({income:'Income',expense:'Expense'}[t.type]||'');
 const txTile = t => tile(t.type==='transfer'?'transfer':pick(t));
 const findTx = id => db.tx.find(t=>t.id===id) || loanMoves().find(t=>t.id===id);
-const rowLink = t => `data-tx="${esc(t.id)}" tabindex="0" role="button"`;
+// After the panel of an entry closes, a thin frame shows for a moment which entry it was. An edit draws the page again, so a new row goes on from where the frame was.
+const SEEN_MS = 1700; let openTx = null, seen = null;
+const seenFor = id => { const gone = seen?.id===id ? Date.now()-seen.at : SEEN_MS; return gone<SEEN_MS ? ` data-seen style="--gone:-${gone}ms"` : ''; };
+const rowLink = t => `data-tx="${esc(t.id)}" tabindex="0" role="button"${seenFor(t.id)}`;
+function showSeen(){
+  const id = openTx; if (id===null || $('#dlg').open) return;   // still open: the edit form took the place of the panel
+  openTx = null; if (!findTx(id)) return;   // it was deleted
+  seen = {id,at:Date.now()};
+  for (const r of document.querySelectorAll('[data-tx]')){ r.removeAttribute('data-seen'); if (r.dataset.tx===id){ r.style.setProperty('--gone','0ms'); void r.offsetWidth; r.setAttribute('data-seen',''); } }
+}
+$('#dlg').addEventListener('close',showSeen);
 const nearDay = d => d===today()?'Today, ':d===addDays(today(),-1)?'Yesterday, ':'';
 const longDay = (d,how) => nearDay(d)+new Date(d+'T00:00').toLocaleDateString('en-GB',how).replace(',','');
 const KINDS_TX = [['','All'],['expense','Spent'],['income','Received'],['transfer','Moved'],['loan','Lent & borrowed'],['treat',TREAT]];
@@ -292,15 +302,21 @@ function txTable(){
     + (pages>1?`<div class="row tx-pages"><button data-page="-1" ${f.page?'':'disabled'}>Previous</button><span>Page ${f.page+1} of ${pages}</span><button data-page="1" ${f.page<pages-1?'':'disabled'}>Next</button></div>`:'');
 }
 // A panel in the dialog: from the bottom on a phone, in the middle on a PC. It closes with ×, a tap outside or a swipe down.
+// When a panel or form closes, the focus goes back to the row or button that opened it, and Safari on the iPhone draws a blue box around it.
+// After a tap that box is hidden (.by-tap in style.css). With the Tab key on a PC it stays, because it shows where you are.
+addEventListener('pointerdown',()=>document.documentElement.classList.add('by-tap'),true);
+addEventListener('keydown',e=>{ if (e.key==='Tab') document.documentElement.classList.remove('by-tap'); },true);
 function panel(html){ const f = $('#form'), d = $('#dlg'); if (d.open) d.close(); f.onsubmit = e => { e.preventDefault(); d.close(); }; f.innerHTML = `<div class="td"><i class="grab"></i>${html}</div>`; d.showModal(); d.scrollTop = 0; document.activeElement?.blur(); }
-const panelTop = (title,sub='',pic='') => `<div class="td-top">${pic}<div><h3>${title}</h3>${sub?`<small>${sub}</small>`:''}</div><button type="button" class="td-x" data-act="cancel" aria-label="Close">×</button></div>`;
+const panelTop = (title,sub='',pic='') => `<div class="td-top">${pic}<div><h3>${title}</h3>${sub?`<small>${sub}</small>`:''}</div><button type="button" class="td-x" data-act="cancel" aria-label="Close">${CROSS}</button></div>`;
 function showTx(t){
+  seen = null;
   const box = (label,pic,name) => `<div class="tb">${pic}<div><small>${label}</small><b>${esc(name)}</b></div></div>`, a = acct(t.account), to = t.type==='transfer' && acct(t.to), fee = feeOf(t), note = noteOf(t), near = nearDay(t.date), loan = t.type==='loan';
   const boxes = [t.shop && box(serviceOf(t.category)||isCompany(t.shop)?'Company':'Bought at',shopTile(t.shop),t.shop), t.via && box('Ordered through',shopTile(t.via),t.via),
     t.type==='treat' ? box('Payment',tile('Gifts'),TREAT) : a && box(loan?'Account':t.type==='income'?'Received in':to?'From':'Paid with',accountTile(a),pickName(a)), to && box('To',accountTile(to),pickName(to))].filter(Boolean).join('');
   panel(breakLong(panelTop(esc(nameOf(t)),esc(sortOf(t)),txTile(t))
     + `<div class="td-sum"><div class="${tone(t)}">${signed(t)}</div><small>${longDay(t.date,{...(near?{}:{weekday:'long'}),day:'numeric',month:'long',year:'numeric'})}</small>${fee?`<small>Bank fee ${money(fee.amount)}</small>`:''}</div>${boxes?`<div class="tbs">${boxes}</div>`:''}${note?`<div class="td-note"><small>Note</small><div>${esc(note)}</div></div>`:''}`)
     + `<div class="td-act">${loan ? '<button type="button" class="primary" data-tab="Lent &amp; borrowed">Open Lent &amp; borrowed</button>' : `<button type="button" class="link del" data-act="del-tx" data-id="${esc(t.id)}">Delete</button><button type="button" class="primary" data-act="edit-tx" data-id="${esc(t.id)}">Edit</button>`}</div>`);
+  openTx = t.id;
 }
 function showFilter(){
   const f = filter, sel = (id,list,v) => `<select data-filter="${id}">${opts(list,v)}</select>`, date = (id,name) => `<label>${name}<input type="date" data-filter="${id}" min="${FIRST_DAY}" max="${LAST_DAY}" value="${f[id]}"></label>`;
@@ -324,9 +340,9 @@ document.addEventListener('click', e => {   // before the other buttons are hand
 }, true);
 document.addEventListener('keydown', e => { if (isLocked) return; if ((e.key==='Enter'||e.key===' ') && e.target.matches?.('[data-tx]')){ e.preventDefault(); const t = findTx(e.target.dataset.tx); if (t) showTx(t); } if (e.key==='Enter' && e.target.matches?.('.tx-q input')) e.target.blur(); });
 document.addEventListener('mouseover', e => { const n = e.target.closest?.('.tx-t'), w = n?.querySelector('.tx-w'); if (w) n.classList.toggle('cut',w.scrollWidth>w.clientWidth); });   // PC: the whole note shows under the mouse when the row had to cut it
-{ let y = null, d = $('#dlg');   // a swipe down on the top of a panel closes it
-  const end = () => { if (y===null) return; const far = parseFloat(d.style.translate.split(' ')[1])||0; y = null; d.style.translate = ''; if (far>70) d.close(); };
-  d.addEventListener('touchstart', e => { y = e.touches.length===1 && d.scrollTop<=0 && !e.target.closest('button') && e.target.closest('.grab,.td-top,.td-sum') && matchMedia('(max-width:900px)').matches ? e.touches[0].clientY : null; }, {passive:true});
+{ let y = null, d = $('#dlg');   // a swipe down on the top of a panel or form closes it
+  const end = () => { if (y===null) return; const far = parseFloat(d.style.translate.split(' ')[1])||0; y = null; d.style.translate = ''; if (far>70) leave(); };
+  d.addEventListener('touchstart', e => { y = e.touches.length===1 && !e.target.closest('button') && (e.target.closest('.fh') || d.scrollTop<=0 && e.target.closest('.grab,.td-top,.td-sum')) && matchMedia('(max-width:900px)').matches ? e.touches[0].clientY : null; }, {passive:true});
   d.addEventListener('touchmove', e => { if (y!==null) d.style.translate = '0 '+Math.max(0,e.touches[0].clientY-y)+'px'; }, {passive:true});
   d.addEventListener('touchend', end); d.addEventListener('touchcancel', end); }
 
@@ -401,7 +417,7 @@ function wireHow(id){
 }
 // the amount comes after what, where and which account
 function txFields(t,treats){
-  return [{name:'type',label:'Type',value:t.type,options:[['expense','Expense'],['income','Income'],['transfer','Move money between my accounts']]},
+  return [{name:'type',label:'Type',seg:true,value:t.type,options:[['expense','Expense'],['income','Income'],['transfer','Move money']]},
     {name:'category',label:'Category',value:t.category,options:[]},{name:'sub',label:'Subcategory',value:t.sub,options:[]},{name:'shop',label:'Shop',value:t.shop||'',options:[[t.shop||'',t.shop||'']]},{name:'via',label:'Ordered through',value:t.via||'',options:[[t.via||'',t.via||'']]},
     {name:'account',label:'Account',value:t.account,options:[...accountOpts(),...(treats?[['','Someone paid for me']]:[])]},{name:'to',label:'To',value:t.to||db.accounts[1]?.id||'new:',options:accountOpts()},
     amountField(t.amount)];
@@ -430,7 +446,9 @@ function wireTx(t){
     if (t.id && !('freq' in t)) for (const [id,n] of [...txMoves(t),...txMoves(feeOf(t))]) if (id in bal) bal[id]=round(bal[id]-n);
     const line = (s,d) => { const now = s.value==='new:' ? +$(`#form [name=${s.name}_open]`)?.value||0 : bal[s.value]||0, then = round(now+d), name = s.value.startsWith('new:')?'New account':acctName(s.value); return `${esc(name)}: ${money(now)}${d?` → <b class="${then<0&&acct(s.value)?.kind!=='card'?'bad':''}">${money(then)}</b>`:''}`; };
     const treat = !!person && !from.value; if (el('fee')) show('fee',!treat);
-    box.querySelector('p').innerHTML = treat ? 'Your balance does not change, and this is not counted as your spending. You can write the name in the note.' : person ? line(from,(person[0]==='expense'?-n:n)-cost) : from.value===to.value && !from.value.startsWith('new:') ? 'Choose two different accounts.' : line(from,-n-cost)+'<br>'+line(to,n); };
+    const out = treat ? 0 : (person && person[0]!=='expense' ? n : -n)-cost, same = !person && from.value===to.value && !from.value.startsWith('new:');
+    paintHolds(bal,'freq' in t || same ? {} : {account:out,...(person?{}:{to:n})});   // the accounts show it themselves; a new one is not in the list yet
+    box.querySelector('p').innerHTML = same ? 'Choose two different accounts.' : [[from,out],...(person?[]:[[to,n]])].filter(([s])=>s.value==='new:').map(x=>line(...x)).join('<br>'); };
   box.querySelector('button').onclick = () => { [from.value,to.value] = [to.value,from.value]; for (const s of [from,to]) s.dispatchEvent(new Event('change')); };
   el('date')?.addEventListener('change',showMove); for (const s of [from,to]){ s.addEventListener('change',showMove); s.closest('[data-f]').addEventListener('input',showMove); } el('amount').addEventListener('input',showMove); el('fee')?.addEventListener('input',showMove);
   el('type').onchange=()=>{ type(); showMove(); }; el('category').onchange=()=>{ chosen=true; fitShop(el('shop'),el('category').value,''); subs(); }; type(); showMove();
@@ -500,11 +518,12 @@ function editBill(b={due:today(),freq:'monthly',category:'Utilities',account:db.
   cat.onchange = () => { fitShop(shop,cat.value,''); fill(); }; sub.onchange = () => { fitShop(shop,cat.value,sub.value); shops(); }; shop.onchange = () => { fillItem(sub,shop.value,cat.value); fill(true); }; fill(); }
 // ---------- one payment that is different ----------
 const SOMEONE = ['','Someone paid for me'];
-// a line under the account choice: what it holds, and that only this payment changes
-function onceNote(text){
+// a line under the account choice that says only this payment changes. pays: the amount leaves the account now, so show what is left
+function onceNote(text,pays){
   const s = $('#form [name=account]'), p = document.createElement('p'), bal = balances(); p.className = 'mute'; s.closest('[data-f]').after(p);
-  const draw = () => { const a = acct(s.value), fee = $('#form [data-f=fee]'); if (fee) fee.style.display = s.value ? '' : 'none';
-    p.innerHTML = (a ? `${esc(pickName(a))} has ${money(bal[a.id])}. ` : !s.value ? 'Your balance does not change. ' : '')+esc(text); }; s.addEventListener('change',draw); draw();
+  const draw = () => { const fee = $('#form [data-f=fee]'); if (fee) fee.style.display = s.value ? '' : 'none';
+    const n = pays ? (+$('#form [name=amount]').value||0)+(s.value?+$('#form [name=fee]').value||0:0) : 0; paintHolds(bal,{account:-n}); };
+  p.textContent = text; s.addEventListener('change',draw); if (pays) for (const n of ['amount','fee']) $(`#form [name=${n}]`).addEventListener('input',draw); draw();
 }
 function payBill(b){
   const due = b.due;
@@ -514,7 +533,7 @@ function payBill(b){
     const short = lacks([...txMoves(t),...(cost?[[v.account,-cost,v.date]]:[])]); if (short) return short;
     db.tx.push(t); saveFee(t,cost);
     if (bill.freq){ bill.count=(bill.count||0)+1; bill.due=step(bill.first||bill.due,bill.freq,bill.count); } else db.bills=db.bills.filter(x=>x!==bill); },'Mark paid');
-  onceNote(b.freq?'This is only for this payment. The bill itself stays the same.':'');
+  onceNote(b.freq?'This is only for this payment. The bill itself stays the same.':'',true);
 }
 function changeNext(x){
   const date = dueOf(x), p = planOf(x), dep = !!x.kind, type = dep ? 'expense' : x.type, usual = acctName(x.account);
@@ -562,9 +581,9 @@ function editBank(a){
 // choose what to add, with logos; banksOnly leaves out wallets, cash and cards
 function pickAccount(banksOnly){
   const f=$('#form'), pick=(act,name,kind,id=name)=>`<button type="button" data-act="${act}" data-id="${esc(id)}" data-find="${esc(low(name+' '+logoFor(name)))}">${accountTile({name,kind})}<span>${esc(name)}</span></button>`;
-  f.innerHTML = `<h3>${banksOnly?'Choose a bank':'Add an account'}</h3><input id="findbank" placeholder="Type to search" aria-label="Search">`
+  f.innerHTML = formTop(banksOnly?'Choose a bank':'Add an account') + `<input id="findbank" placeholder="Type to search" aria-label="Search">`
     + (banksOnly?'':`<p class="group">Cash, wallets and cards</p><div class="picks">${[['Cash','cash'],...READY.slice(1)].map(([n,k])=>pick('quick-account',n,k)).join('')}${pick('quick-account','Other','mobile','')}</div><p class="group">Banks</p>`)
-    + `<div class="picks">${BANKS.map(b=>pick('more-bank',b,'bank')).join('')}${pick('more-bank','Other bank','bank','')}</div><div class="row"><button type="button" data-act="cancel">Cancel</button></div>`;
+    + `<div class="picks">${BANKS.map(b=>pick('more-bank',b,'bank')).join('')}${pick('more-bank','Other bank','bank','')}</div>`;
   f.onsubmit = e => { e.preventDefault(); const b=[...f.querySelectorAll('.picks button')].filter(x=>!x.hidden); if ($('#findbank').value.trim()) (b.find(x=>x.dataset.id)||b[b.length-1]).click(); };
   $('#findbank').oninput = e => { const q=low(e.target.value); f.querySelectorAll('.picks button').forEach(b=>b.hidden=!b.dataset.find.includes(q) && b.dataset.id!==''); };
   if (!$('#dlg').open) $('#dlg').showModal(); $('#dlg').scrollTop=0; $('#findbank').focus();
@@ -585,7 +604,7 @@ const editWorth = (w={kind:'asset'}) => ask(w.id?'Edit item':'New item', [
 const noAccount = v => !v.account && v.date>=today(), NO_ACCOUNT = 'Choose the account this money comes from. Only an older entry, from before today, can be saved without one.', EARLY = 'The repayment is dated before the loan itself.';
 function editLoan(l={dir:'lent',date:today(),account:db.accounts[0].id,payments:[]}){
   ask(l.id?'Edit entry':'Money lent or borrowed', [
-  {name:'dir',label:'Kind',value:l.dir,options:[['lent','I lent money'],['borrowed','I borrowed money']]},
+  {name:'dir',label:'Kind',seg:true,value:l.dir,options:[['lent','I lent money'],['borrowed','I borrowed money']]},
   {name:'person',label:'Person',value:l.person},
   {name:'account',label:'Account used',value:l.account,options:[...accountOpts(),['','Old loan, already in my balances']]},amountField(l.amount),
   {name:'date',label:'Date',type:'date',value:l.date},
@@ -740,12 +759,12 @@ let removing = null;
 const openBox = html => { const f = $('#form'); f.onsubmit = e => e.preventDefault(); f.innerHTML = `<div class="imp-box">${html}</div>`; if (!$('#dlg').open) $('#dlg').showModal(); };
 function showImports(){
   const list = [...(db.imports||[])].reverse().map(r=>{ const {total} = willRemove(r); return `<div class="imp"><div><b>${esc(r.file)}</b><small>Imported ${esc(r.date)} · ${many(total,'item')}</small></div>${btn('imp-ask','Remove',r.id,'link del')}</div>`; }).join('');
-  openBox(`<h3>Imported files</h3><p class="mute">Remove everything a CSV file added. You can keep a copy first.</p>${list||'<div class="imp mute">No imported files listed yet.</div>'}
-    <div class="imp"><div><b>File not listed?</b><small>Files imported before this feature was added are not listed. Choose the same CSV file again and the app will find what came from it.</small></div>${btn('imp-file','Choose file','','link')}</div><div class="row"><span></span><button type="button" data-act="cancel">Close</button></div>`);
+  openBox(formTop('Imported files')+`<p class="mute">Remove everything a CSV file added. You can keep a copy first.</p>${list||'<div class="imp mute">No imported files listed yet.</div>'}
+    <div class="imp"><div><b>File not listed?</b><small>Files imported before this feature was added are not listed. Choose the same CSV file again and the app will find what came from it.</small></div>${btn('imp-file','Choose file','','link')}</div>`);
 }
 function askRemove(rec){
   if (!rec) return; removing = rec; const {d,n,kept} = willRemove(rec), was = belowZero(), keep = db; db = d; const note = zeroNote(was).trim(); db = keep; const word = {...LISTS,budgets:'budget limit','goal money':'savings goal deposit',repayments:'loan repayment'};
-  openBox(`<h3>Remove this imported data?</h3><p><b>${esc(rec.file)}</b></p><p>This will be removed:</p><ul>${Object.entries(n).map(([k,c])=>`<li>${many(c,word[k])}</li>`).join('')||'<li>Nothing is left from this file</li>'}</ul>
+  openBox(formTop('Remove this imported data?')+`<p><b>${esc(rec.file)}</b></p><p>This will be removed:</p><ul>${Object.entries(n).map(([k,c])=>`<li>${many(c,word[k])}</li>`).join('')||'<li>Nothing is left from this file</li>'}</ul>
     ${kept.length?`<p>This stays:</p><ul>${kept.map(k=>`<li>${esc(k)}</li>`).join('')}</ul>`:''}
     ${note?`<p class="bad">${esc(note)}</p>`:''}<div class="imp-warn"><b>Warning:</b> without a copy, you cannot undo this. Imported entries you changed later are removed too. The copy is a full backup of the app as it is now. You can restore it in Settings → Security &amp; backup.</div>
     <div class="imp-btns"><button type="button" class="primary" data-act="imp-copy">Keep a copy, then remove</button><button type="button" class="del" data-act="imp-gone">Remove without a copy</button><button type="button" data-act="cancel">Cancel</button></div>`);
@@ -855,7 +874,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.page){ filter.page=Math.max(0,filter.page+ +b.dataset.page); $('#list').innerHTML=txTable(); return; }
   const {act,id} = b.dataset; if (!act) return;
   const find = list => list.find(x=>x.id===id);
-  if (act==='cancel') $('#dlg').close();
+  if (act==='cancel') leave();
   if (act==='lock') lockNow();
   if (act==='eye'){ hide=!hide; render(); }
   if (act==='set-page'){ setPage = id; render(); $('main').scrollTop = 0; }
