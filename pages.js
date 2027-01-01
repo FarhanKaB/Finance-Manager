@@ -64,8 +64,8 @@ const views = {
     const cats = byCat(out);
     const used = name => sum(inMonth(month,'expense').filter(x=>x.category===name));
     const budgets = Object.entries(db.budgets).filter(([,v])=>v>0).slice(0,5).map(([c,v])=>`<div class="budget"><div class="row"><span class="name">${tile(c)}<b>${esc(c)}</b></span><span class="mute">${money(used(c))} of ${money(v)} ${statusPill(used(c),v,c)}</span></div>${prog(used(c),v,used(c)>v,c)}</div>`).join('');
-    const line = (ic,title,sub,amount,cls='',action='',pic=tile(ic)) => `<div class="item">${pic}<div>${esc(title)}<small>${sub}</small></div><b class="${cls}">${amount}</b>${action}</div>`;
-    const recent = [...db.tx,...loanMoves()].filter(x=>x.date<=now).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,6).map(x=>line(x.type==='transfer'?'transfer':pick(x), x.note||x.category||'Moved money', `${x.date===now?'Today':dayText(x.date)} · ${acctPath(x)}${whereText(x)}`, (x.type==='income'?'+':x.type==='expense'?'-':'')+money(x.amount), x.type==='income'?'good':x.type==='expense'&&isStatus()?'bad':'')).join('');
+    const line = (ic,title,sub,amount,cls='',action='',pic=tile(ic),link='') => `<div class="item" ${link}>${pic}<div>${esc(title)}<small>${sub}</small></div><b class="${cls}">${amount}</b>${action}</div>`;
+    const recent = [...db.tx,...loanMoves()].filter(x=>x.date<=now).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,6).map(x=>line(x.type==='transfer'?'transfer':pick(x), nameOf(x), [x.date===now?'Today':x.date===addDays(now,-1)?'Yesterday':dayText(x.date),whereText(x),x.account||x.type==='treat'?acctPath(x):''].filter(Boolean).join(' · '), signed(x), x.type==='income'?'good':x.type==='expense'&&isStatus()?'bad':'','',txTile(x),rowLink(x))).join('');
     const due = dueBills();
     const daysTo = d => Math.round((parse(d)-parse(now))/864e5), soon = b => b.due>=now && daysTo(b.due)<=7;
     const dueNote = b => !isStatus() ? '' : b.due<now ? ' <span class="pill bad">Overdue</span>' : soon(b) ? ` <span class="pill warn">${daysTo(b.due)?`Due in ${daysTo(b.due)} day${daysTo(b.due)>1?'s':''}`:'Due today'}</span>` : '';
@@ -116,17 +116,15 @@ const views = {
       <div class="card"><h3>Income vs expense, ${slicesName(P)}</h3>${bars(barNames(cuts,14),[{name:'Income',color:isStatus()?'#157f3c':'#34d17f',values:cuts.map(c=>sum(inTime(c,'income')))},{name:'Expense',color:isStatus()?'#c62828':'#a78bfa',values:cuts.map(c=>sum(inTime(c,'expense')))}],money,cuts.map(c=>c.name))}</div>
       <div class="card"><h3>Expense breakdown</h3>${donut(byCat(out),money(exp),money)}</div></div>
     <div class="col">
-      <div class="card"><div class="row"><h3>Recent transactions</h3>${link('Transactions')}</div>${recent.map(x=>`<div class="item">${tile(x.type==='transfer'?'transfer':pick(x))}<div>${esc(x.note||x.category||'Moved money')}<small>${esc(x.date)} · ${acctPath(x)}${whereText(x)}</small></div><b class="${x.type==='income'?'good':x.type==='expense'?'bad':''}">${x.type==='income'?'+':x.type==='expense'?'-':''}${money(x.amount)}</b></div>`).join('')||'<p class="mute">No transactions yet.</p>'}</div>
+      <div class="card"><div class="row"><h3>Recent transactions</h3>${link('Transactions')}</div>${recent.map(x=>`<div class="item" ${rowLink(x)}>${txTile(x)}<div>${esc(nameOf(x))}<small>${[esc(x.date),whereText(x),x.account||x.type==='treat'?acctPath(x):''].filter(Boolean).join(' · ')}</small></div><b class="${tone(x)}">${signed(x)}</b></div>`).join('')||'<p class="mute">No transactions yet.</p>'}</div>
       ${tips.length?`<div class="card"><h3>Tips</h3>${tips.map(x=>`<p class="name">${icon('tip')}<span>${x}</span></p>`).join('')}</div>`:''}
       <div class="card"><h3>Daily spending${P.kind==='day'?', '+monthName.format(parse(P.from)):''}</h3>${daily}</div></div></div>
     <div class="card"><div class="row"><h3>Budget progress${budgetMonth(P)}</h3>${link('Budgets')}</div><div class="bud-list">${Object.entries(db.budgets).filter(([,b])=>b>0).map(([c,b])=>{const v=sum(inMonth(month,'expense').filter(x=>x.category===c)); return `<div class="bud-line">${tile(c)}<div><div class="bud-top"><b>${esc(c)}</b>${statusPill(v,b,c)}</div>${prog(v,b,v>b,c)}<div class="bud-top mute"><small>${money(v)} of ${money(b)}</small><small>${Math.round(v/b*100)}%</small></div></div></div>`;}).join('')||'<p class="mute">Set a budget to track it here.</p>'}</div></div>`;
   },
   'Transactions'(){
-    const f = filter, sel = (id,list,v) => `<select data-filter="${id}">${opts(list,v)}</select>`;
-    const cats = [...new Set([...Object.keys(db.cats.expense),...Object.keys(db.cats.income),...db.tx.map(t=>t.category).filter(Boolean),...(f.cat?[f.cat]:[])])], shopsUsed = [...new Set([...db.tx.flatMap(t=>[t.shop,t.via]).filter(Boolean),...(f.shop?[f.shop]:[])])].sort((a,b)=>a.localeCompare(b));
-    return head('Transactions', btn('imports','Imported files')+btn('csv','Import CSV')+add('new-tx','Transaction')) + `<div class="card"><div class="fields">
-      <label>Search<input data-filter="q" value="${esc(f.q)}"></label><label>From<input type="date" data-filter="from" value="${f.from}"></label><label>To<input type="date" data-filter="to" value="${f.to}"></label>
-      <label>Account${sel('account',[['','All accounts'],...accountOpts()],f.account)}</label><label>Type${sel('type',[['','All types'],['income','Income'],['expense','Expense'],['transfer','Moved money'],['loan','Lent & borrowed'],['treat',TREAT]],f.type)}</label><label>Category${sel('cat',[['','All categories'],...names(cats)],f.cat)}</label>${shopsUsed.length?`<label>Shop, company or app${sel('shop',[['','All'],...names(shopsUsed)],f.shop||'')}</label>`:''}</div><div id="list">${txTable()}</div></div>`;
+    return `<div class="txp"><header><h2>Transactions</h2>${btn('tx-more',SVG.more,'','round')}${add('new-tx','Transaction')}</header>
+      <div class="tx-find"><label class="tx-q">${SVG.find}<input type="search" data-filter="q" value="${esc(filter.q)}" placeholder="Search item, shop or note" aria-label="Search" enterkeyhint="search"></label><button type="button" data-act="tx-filter" class="tx-fb" aria-label="Filter">${SVG.filter}<span>Filter</span></button></div>
+      <div id="list">${txTable()}</div></div>`;
   },
   'Accounts'(){
     const { bal, cash } = totals(), n = db.accounts.length;
@@ -256,14 +254,81 @@ let setPage = 'Appearance', catType = 'expense';   // where the person is inside
 function filtered(){
   const f = filter, q = f.q.toLowerCase();
   return [...db.tx,...loanMoves()].filter(t=>(!f.from||t.date>=f.from) && (!f.to||t.date<=f.to) && (!f.account||t.account===f.account||t.to===f.account) && (!f.type||t.type===f.type) && (!f.cat||t.category===f.cat) && (!f.shop||t.shop===f.shop||t.via===f.shop)
-    && (!q || `${t.category||''} ${t.sub||''} ${t.shop||''} ${t.via||''} ${t.note||''} ${t.type==='treat'?TREAT:''}`.toLowerCase().includes(q))).sort((a,b)=>b.date.localeCompare(a.date));
+    && (!q || `${t.category||''} ${t.sub||''} ${t.shop||''} ${t.via||''} ${t.note||''} ${t.title||''} ${t.type==='treat'?TREAT:''}`.toLowerCase().includes(q))).sort((a,b)=>b.date.localeCompare(a.date));
 }
+// What an entry is called: its own name (a bill, a repeating entry or a loan), else the item, else the category. A note is never the name.
+const SVG = {find:'<svg viewBox="0 0 24 24" class="ln"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>',filter:'<svg viewBox="0 0 24 24" class="ln"><path d="M4 7h16M7 12h10M10 17h4"/></svg>',more:'<svg viewBox="0 0 24 24" class="ln" role="img" aria-label="More"><path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="2.8"/></svg>'};
+// The yellow Note badge, only on a phone (a PC shows the words of the note): 9px, smaller than a capital letter of the name, and centred on it. A drawing, so every phone shows it the same.
+const NOTE_TAG = '<svg class="note-tag" viewBox="0 0 24 11" role="img" aria-label="Note"><rect y="1.41" width="24" height="9" rx="4.5"/><text x="12" y="8.46" text-anchor="middle">Note</text></svg>';
+const ownName = t => t.title || (t.rec && t.note && db.recurring.filter(r=>r.id===t.rec && r.note).map(r=>r.note).find(n=>t.note===n || t.note.startsWith(n+' · '))) || '';
+const nameOf = t => ownName(t) || (t.type==='transfer' ? 'Moved money' : t.sub || t.category || 'Entry');
+const noteOf = t => { const n = ownName(t), note = (t.note||'').trim(); return n && note===n ? '' : n && note.startsWith(n+' · ') ? note.slice(n.length+3) : note; };
+const signed = t => (t.type==='income'?'+':t.type==='expense'?'-':'')+money(t.amount), tone = t => t.type==='income'?'good':t.type==='expense'?'bad':'';
+// the category of an entry, with its item when the entry has a name of its own
+const sortOf = t => t.type==='transfer' ? 'Between your accounts' : [t.category,t.sub].filter(x=>x && x!==nameOf(t)).join(' › ') || ({income:'Income',expense:'Expense'}[t.type]||'');
+const txTile = t => tile(t.type==='transfer'?'transfer':pick(t));
+const findTx = id => db.tx.find(t=>t.id===id) || loanMoves().find(t=>t.id===id);
+const rowLink = t => `data-tx="${esc(t.id)}" tabindex="0" role="button"`;
+const nearDay = d => d===today()?'Today, ':d===addDays(today(),-1)?'Yesterday, ':'';
+const longDay = (d,how) => nearDay(d)+new Date(d+'T00:00').toLocaleDateString('en-GB',how).replace(',','');
+const KINDS_TX = [['','All'],['expense','Spent'],['income','Received'],['transfer','Moved'],['loan','Lent & borrowed'],['treat',TREAT]];
+const LIMITS = ['from','to','account','cat','shop'];
 function txTable(){
-  const all = filtered(), size = 100, pages = Math.max(1,Math.ceil(all.length/size)); filter.page = Math.min(filter.page,pages-1);
-  const rows = all.slice(filter.page*size,(filter.page+1)*size).map(t=>`<tr><td class="tx-date">${esc(t.date)}</td><td><span class="name">${tile(t.type==='transfer'?'transfer':pick(t))}${t.type==='transfer'?'Moved money':`<span>${esc(t.category)}${t.sub?' › '+esc(t.sub):''}${whereTag(t)}</span>`}</span></td><td>${acctPath(t)}</td><td>${esc(t.note)}</td><td class="num ${t.type==='income'?'good':t.type==='expense'?'bad':''}">${t.type==='income'?'+':t.type==='expense'?'-':''}${money(t.amount)}</td><td class="num">${t.type==='loan'?'<button data-tab="Lent &amp; borrowed">Open</button>':actions('tx',t.id)}</td></tr>`);
-  return `<p class="mute">${all.length} entries. Income ${money(sum(all.filter(t=>t.type==='income')))}, expenses ${money(sum(all.filter(t=>t.type==='expense')))}${all.some(t=>t.type==='treat')?`, paid by someone ${money(sum(all.filter(t=>t.type==='treat')))}`:''}.</p>` + table(['Date','Category','Account','Note','Amount',''],rows,'No transactions match.')
-    + (pages>1?`<div class="row"><button data-page="-1">Previous</button><span>Page ${filter.page+1} of ${pages}</span><button data-page="1">Next</button></div>`:'');
+  const f = filter, all = filtered(), size = 100, pages = Math.max(1,Math.ceil(all.length/size)); f.page = Math.min(f.page,pages-1);
+  const used = new Set(db.tx.map(t=>t.type)); if (db.loans.length) used.add('loan'); if (f.type) used.add(f.type);
+  const on = [f.from&&['from','From '+f.from],f.to&&['to','Until '+f.to],f.account&&['account',acctName(f.account)],f.cat&&['cat',f.cat],f.shop&&['shop',f.shop]].filter(Boolean);
+  const total = k => money(sum(all.filter(t=>t.type===k))), box = (name,v,cls='') => `<div><small>${name}</small><b class="${cls}">${v}</b></div>`;
+  const totals = f.type==='loan' ? '' : f.type ? box(KINDS_TX.find(k=>k[0]===f.type)[1],total(f.type),f.type==='income'?'good':'') : box('Spent',total('expense'))+box('Received',total('income'),'good');
+  const perDay = new Map(); for (const t of all) if (t.type==='expense') perDay.set(t.date,round((perDay.get(t.date)||0)+t.amount));
+  const days = []; for (const t of all.slice(f.page*size,(f.page+1)*size)){ if (days.at(-1)?.[0].date!==t.date) days.push([]); days.at(-1).push(t); }
+  const row = t => {
+    const name = nameOf(t), note = noteOf(t), what = ownName(t) && t.type!=='loan' ? t.sub||t.category : '', shop = [t.shop,t.via&&'via '+t.via].filter(Boolean).join(' ');
+    const where = [what!==name && what,shop].filter(Boolean).join(' · ') || (t.type==='transfer'?'Between your accounts':t.category!==name?t.category:t.type==='income'?'Income':t.type==='treat'?'':'Expense');
+    return `<div class="tx" ${rowLink(t)}>${txTile(t)}<div class="tx-l"><div class="tx-nm"><b>${esc(name)}</b>${note?NOTE_TAG:''}</div><small class="on-phone">${esc(where)}</small><small class="on-pc">${esc(sortOf(t))}</small></div><div class="tx-at" title="${esc(shop)}">${shop?`${shopTile(t.shop||t.via)}<div><span>${esc(t.shop||'via '+t.via)}</span>${t.shop&&t.via?`<small>via ${esc(t.via)}</small>`:''}</div>`:''}</div><div class="tx-t" data-note="${esc(note)}">${note?`<span class="tx-w">${esc(note)}</span>`:''}</div><div class="tx-r"><b class="${tone(t)}">${signed(t)}</b><small>${t.account||t.type==='treat'?acctPath(t):'Old entry'}</small></div></div>`; };
+  return `<div class="tx-chips">${KINDS_TX.filter(([k])=>!k||used.has(k)).map(([k,n])=>`<button type="button" data-kind="${k}" aria-pressed="${f.type===k}">${esc(n)}</button>`).join('')}</div>
+    ${on.length?`<div class="tx-on">${on.map(([k,n])=>`<button type="button" data-off="${k}" title="Remove this filter">${esc(n)} ×</button>`).join('')}</div>`:''}
+    <div class="card tx-tot ${totals && !f.type?'two':''}">${totals}<div class="tx-cnt"><small>Entries</small><b>${all.length}</b></div></div>
+    ${days.map(d=>`<section class="tx-day"><h4><span>${longDay(d[0].date,{weekday:'short',day:'numeric',month:'short',...(d[0].date.slice(0,4)===today().slice(0,4)?{}:{year:'numeric'})})}</span><span>${perDay.get(d[0].date)?'-'+money(perDay.get(d[0].date)):''}</span></h4><div class="card">${breakLong(d.map(row).join(''))}</div></section>`).join('')||'<p class="mute">No transactions match.</p>'}`
+    + (pages>1?`<div class="row tx-pages"><button data-page="-1" ${f.page?'':'disabled'}>Previous</button><span>Page ${f.page+1} of ${pages}</span><button data-page="1" ${f.page<pages-1?'':'disabled'}>Next</button></div>`:'');
 }
+// A panel in the dialog: from the bottom on a phone, in the middle on a PC. It closes with ×, a tap outside or a swipe down.
+function panel(html){ const f = $('#form'), d = $('#dlg'); if (d.open) d.close(); f.onsubmit = e => { e.preventDefault(); d.close(); }; f.innerHTML = `<div class="td"><i class="grab"></i>${html}</div>`; d.showModal(); d.scrollTop = 0; document.activeElement?.blur(); }
+const panelTop = (title,sub='',pic='') => `<div class="td-top">${pic}<div><h3>${title}</h3>${sub?`<small>${sub}</small>`:''}</div><button type="button" class="td-x" data-act="cancel" aria-label="Close">×</button></div>`;
+function showTx(t){
+  const box = (label,pic,name) => `<div class="tb">${pic}<div><small>${label}</small><b>${esc(name)}</b></div></div>`, a = acct(t.account), to = t.type==='transfer' && acct(t.to), fee = feeOf(t), note = noteOf(t), near = nearDay(t.date), loan = t.type==='loan';
+  const boxes = [t.shop && box(serviceOf(t.category)||isCompany(t.shop)?'Company':'Bought at',shopTile(t.shop),t.shop), t.via && box('Ordered through',shopTile(t.via),t.via),
+    t.type==='treat' ? box('Payment',tile('Gifts'),TREAT) : a && box(loan?'Account':t.type==='income'?'Received in':to?'From':'Paid with',accountTile(a),pickName(a)), to && box('To',accountTile(to),pickName(to))].filter(Boolean).join('');
+  panel(breakLong(panelTop(esc(nameOf(t)),esc(sortOf(t)),txTile(t))
+    + `<div class="td-sum"><div class="${tone(t)}">${signed(t)}</div><small>${longDay(t.date,{...(near?{}:{weekday:'long'}),day:'numeric',month:'long',year:'numeric'})}</small>${fee?`<small>Bank fee ${money(fee.amount)}</small>`:''}</div>${boxes?`<div class="tbs">${boxes}</div>`:''}${note?`<div class="td-note"><small>Note</small><div>${esc(note)}</div></div>`:''}`)
+    + `<div class="td-act">${loan ? '<button type="button" class="primary" data-tab="Lent &amp; borrowed">Open Lent &amp; borrowed</button>' : `<button type="button" class="link del" data-act="del-tx" data-id="${esc(t.id)}">Delete</button><button type="button" class="primary" data-act="edit-tx" data-id="${esc(t.id)}">Edit</button>`}</div>`);
+}
+function showFilter(){
+  const f = filter, sel = (id,list,v) => `<select data-filter="${id}">${opts(list,v)}</select>`, date = (id,name) => `<label>${name}<input type="date" data-filter="${id}" min="${FIRST_DAY}" max="${LAST_DAY}" value="${f[id]}"></label>`;
+  const cats = [...new Set([...Object.keys(db.cats.expense),...Object.keys(db.cats.income),...db.tx.map(t=>t.category).filter(Boolean),...(f.cat?[f.cat]:[])])], shops = [...new Set([...db.tx.flatMap(t=>[t.shop,t.via]).filter(Boolean),...(f.shop?[f.shop]:[])])].sort((a,b)=>a.localeCompare(b));
+  panel(panelTop('Filter') + `<div class="tf">${date('from','From')}${date('to','To')}</div><label>Account${sel('account',[['','All accounts'],...accountOpts()],f.account)}</label><label>Category${sel('cat',[['','All categories'],...names(cats)],f.cat)}</label>${shops.length?`<label>Shop, company or app${sel('shop',[['','All'],...names(shops)],f.shop||'')}</label>`:''}
+    <div class="td-act"><button type="button" class="link" data-off="all">Clear</button><button class="primary">Show entries</button></div>`);
+}
+const showMore = () => panel(panelTop('More') + `<div class="td-more"><button type="button" data-act="csv"><b>Import CSV</b><small>Add entries from a bank or Excel file</small></button><button type="button" data-act="imports"><b>Imported files</b><small>See the files you added, or undo one</small></button></div>`);
+document.addEventListener('click', e => {   // before the other buttons are handled
+  if (isLocked) return; const b = e.target.closest('button'), d = $('#dlg');
+  if (d.open && d.querySelector('.td')){
+    if (e.target===d){ const r = d.getBoundingClientRect(); if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) return d.close(); }
+    if (b && (b.dataset.tab || b.closest('.td-more') || b.dataset.act==='edit-tx')) d.close();
+  }
+  if (!b){ const r = e.target.closest('[data-tx]'), t = r && !String(getSelection()) && findTx(r.dataset.tx); if (t) showTx(t); return; }
+  const redraw = () => { filter.page = 0; $('#list').innerHTML = txTable(); };
+  if (b.dataset.act==='tx-filter') showFilter();
+  if (b.dataset.act==='tx-more') showMore();
+  if (b.dataset.kind!==undefined && b.closest('.tx-chips')){ const x = b.parentElement.scrollLeft; filter.type = b.dataset.kind; redraw(); $('.tx-chips').scrollLeft = x; $(`.tx-chips [data-kind="${filter.type}"]`)?.focus({preventScroll:true}); }
+  if (b.dataset.off){ for (const k of b.dataset.off==='all'?LIMITS:[b.dataset.off]) filter[k] = ''; redraw(); if (b.dataset.off==='all') showFilter(); }
+}, true);
+document.addEventListener('keydown', e => { if (isLocked) return; if ((e.key==='Enter'||e.key===' ') && e.target.matches?.('[data-tx]')){ e.preventDefault(); const t = findTx(e.target.dataset.tx); if (t) showTx(t); } if (e.key==='Enter' && e.target.matches?.('.tx-q input')) e.target.blur(); });
+document.addEventListener('mouseover', e => { const n = e.target.closest?.('.tx-t'), w = n?.querySelector('.tx-w'); if (w) n.classList.toggle('cut',w.scrollWidth>w.clientWidth); });   // PC: the whole note shows under the mouse when the row had to cut it
+{ let y = null, d = $('#dlg');   // a swipe down on the top of a panel closes it
+  const end = () => { if (y===null) return; const far = parseFloat(d.style.translate.split(' ')[1])||0; y = null; d.style.translate = ''; if (far>70) d.close(); };
+  d.addEventListener('touchstart', e => { y = e.touches.length===1 && d.scrollTop<=0 && !e.target.closest('button') && e.target.closest('.grab,.td-top,.td-sum') && matchMedia('(max-width:900px)').matches ? e.touches[0].clientY : null; }, {passive:true});
+  d.addEventListener('touchmove', e => { if (y!==null) d.style.translate = '0 '+Math.max(0,e.touches[0].clientY-y)+'px'; }, {passive:true});
+  d.addEventListener('touchend', end); d.addEventListener('touchcancel', end); }
 
 // ---------- calculators ----------
 let calc = 'DPS', cv = {}, hide = false;
@@ -310,8 +375,8 @@ const openLoans = dir => db.loans.filter(l=>l.dir===dir&&owing(l)>0).sort((a,b)=
 // a repayment is only offered when there is something to pay back
 const howOpts = () => Object.entries(HOW).filter(([k])=>!LOAN_HOW[k]?.[1]||openLoans(LOAN_HOW[k][0]).length);
 // loans and repayments as lines for the lists
-const loanMoves = () => db.loans.flatMap(l=>{ const lent = l.dir==='lent', line = (x,note) => ({date:x.date,type:'loan',category:'Lent & borrowed',account:x.account,amount:x.amount,note});
-  return [line(l,(lent?'Lent to ':'Borrowed from ')+l.person+(l.note?' · '+l.note:'')),...l.payments.map(x=>line(x,(lent?l.person+' paid me back':'Paid back '+l.person)+(x.note?' · '+x.note:'')))]; });
+const loanMoves = () => db.loans.flatMap(l=>{ const lent = l.dir==='lent', line = (x,title,i) => ({id:`loan-${l.id}-${i}`,date:x.date,type:'loan',category:'Lent & borrowed',account:x.account,amount:x.amount,title,note:x.note||''});
+  return [line(l,(lent?'Lent to ':'Borrowed from ')+l.person,0),...l.payments.map((x,i)=>line(x,lent?l.person+' paid me back':'Paid back '+l.person,i+1))]; });
 const howOf = (from,to) => acct(from)?.kind==='cash' ? 'in' : acct(to)?.kind==='cash' ? 'out' : 'own';
 function wireHow(id){
   const el = n => $(`#form [name=${n}]`), show = (n,on) => $(`#form [data-f=${n}]`).style.display = on?'':'none', how = el('how'), from = el('account'), to = el('to');
@@ -407,7 +472,7 @@ function editTx(t={type:'expense',date:today(),account:db.accounts[0].id},id='')
     if (!v.account){ if (v.type!=='expense' || isFee) return 'Choose an account.'; v.type = 'treat'; }
     const short = lacks([...txMoves(v),...fee],t.id?[...txMoves(t),...txMoves(feeOf(t))]:[]); if (short) return short;
     if (person){ v.note = person[2]+' '+who+(v.note.trim()?' · '+v.note.trim():''); if (v.category===person[1]) db.cats[person[0]][person[1]] ||= []; }
-    const saved = {...v,id:t.id||uid(),auto:t.auto,rec:t.rec,brand:keepBrand(t,v),...(isFee?{feeOf:t.feeOf}:{})}; put(db.tx,saved); if (!isFee) saveFee(saved,cost,feeBefore); showDate(v.date); });
+    const saved = {...v,id:t.id||uid(),auto:t.auto,rec:t.rec,brand:keepBrand(t,v),...(isFee?{feeOf:t.feeOf}:{}),...(t.title&&(v.category||'')===(t.category||'')&&(v.sub||'')===(t.sub||'')?{title:t.title}:{})}; put(db.tx,saved); if (!isFee) saveFee(saved,cost,feeBefore); showDate(v.date); });
   wireTx(t); if (isFee) $('#form [data-f=type]').style.display = 'none'; if (moving && !t.id) wireHow(id);
 }
 function editRecurring(r={type:'expense',start:today(),account:db.accounts[0].id,freq:'monthly'}){
@@ -445,7 +510,7 @@ function payBill(b){
   const due = b.due;
   ask('Pay '+esc(b.name),[{name:'account',label:'How did you pay?',value:b.account,options:[...accountOpts(),SOMEONE]},amountField(b.amount),{name:'fee',label:'Bank fee / service charge (optional)',type:'number',min:0,optional:true},{name:'date',label:'Date paid',type:'date',value:today()},{name:'note',label:'Note (optional)',value:'',optional:true}], v=>{
     const bill = db.bills.find(x=>x.id===b.id); if (!bill || bill.due!==due) return 'This bill was already marked as paid on another device.'; if (v.date>today()) return 'The date cannot be later than today.';
-    const cost = v.account ? round(+v.fee||0) : 0, note = v.note.trim(), t = {id:uid(),type:v.account?'expense':'treat',amount:round(+v.amount),category:bill.category,sub:bill.sub||'',account:v.account,note:bill.name+(note?' · '+note:''),date:v.date,brand:bill.brand||'',...(bill.shop?{shop:bill.shop}:{}),...(bill.via?{via:bill.via}:{})};
+    const cost = v.account ? round(+v.fee||0) : 0, note = v.note.trim(), t = {id:uid(),type:v.account?'expense':'treat',amount:round(+v.amount),category:bill.category,sub:bill.sub||'',account:v.account,title:bill.name,note:bill.name+(note?' · '+note:''),date:v.date,brand:bill.brand||'',...(bill.shop?{shop:bill.shop}:{}),...(bill.via?{via:bill.via}:{})};
     const short = lacks([...txMoves(t),...(cost?[[v.account,-cost,v.date]]:[])]); if (short) return short;
     db.tx.push(t); saveFee(t,cost);
     if (bill.freq){ bill.count=(bill.count||0)+1; bill.due=step(bill.first||bill.due,bill.freq,bill.count); } else db.bills=db.bills.filter(x=>x!==bill); },'Mark paid');
@@ -802,11 +867,11 @@ document.addEventListener('click', async e => {
   if (edit[kind]){
     const [form,key] = edit[kind];
     if (verb==='new' && kind!=='transfer') form();
-    if (verb==='edit') form(find(db[key]));
+    if (verb==='edit'){ const x = find(db[key]); if (x) form(x); }   // it can be gone: deleted on another device
     if (verb==='del'){
       if (kind==='account' && (db.accounts.length===1 || accountUsers(db).some(x=>x.account===id||x.to===id))) return say('This account is in use, so it cannot be deleted.');
       const x = find(db[key]), moves = !x ? [] : kind==='tx' ? [...txMoves(x),...txMoves(feeOf(x))] : kind==='loan' ? lentMoves(x) : kind==='dep' ? depMoves(x) : [], short = lacks([],moves); if (short) return say('This cannot be deleted yet. '+short+' '+FIRST);
-      if (sure(kind==='tx' && feeOf({id}) ? 'Delete this entry and its bank fee?' : kind==='account' && Math.abs(x.opening)>0.004 ? `Delete ${pickName(x)}? It holds ${plain(balances()[id])}, and that will be gone from your total. To keep the money, move it to another account first.` : 'Delete this item?')){ db[key]=db[key].filter(x=>x.id!==id && !(kind==='tx' && x.feeOf===id)); commit(); }
+      if (sure(kind==='tx' && feeOf({id}) ? 'Delete this entry and its bank fee?' : kind==='account' && Math.abs(x.opening)>0.004 ? `Delete ${pickName(x)}? It holds ${plain(balances()[id])}, and that will be gone from your total. To keep the money, move it to another account first.` : 'Delete this item?')){ db[key]=db[key].filter(x=>x.id!==id && !(kind==='tx' && x.feeOf===id)); if ($('#dlg').open) $('#dlg').close(); commit(); }
     }
   }
   if (act==='new-dps' || act==='new-fdr') editDeposit({kind:act.slice(4),account:(db.accounts.find(a=>a.kind==='bank')||db.accounts[0]).id});
