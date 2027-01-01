@@ -73,8 +73,11 @@ const saved = g => sum(g.deposits);
 const owing = l => round(l.amount - sum(l.payments));
 const byCat = list => { const m = {}; for (const t of list) m[t.category]=round((m[t.category]||0)+t.amount); return Object.entries(m).map(([k,v])=>[esc(k),v]).sort((a,b)=>b[1]-a[1]); };
 
+// Something that someone else paid for has the type 'treat' and no account. It is listed, but it is never spending: no balance, budget, goal, report or forecast counts it.
+// It uses the expense categories, so ask kindOf() for the kind of category an entry has.
+const kindOf = t => t.type==='treat' ? 'expense' : t.type || 'expense', TREAT = 'Paid by someone';
 // what each thing does to the accounts, as [account, change, date]
-const txMoves = t => !t ? [] : t.type==='income' ? [[t.account,t.amount,t.date]] : [[t.account,-t.amount,t.date],...(t.type==='transfer'?[[t.to,t.amount,t.date]]:[])];
+const txMoves = t => !t || t.type==='treat' ? [] : t.type==='income' ? [[t.account,t.amount,t.date]] : [[t.account,-t.amount,t.date],...(t.type==='transfer'?[[t.to,t.amount,t.date]]:[])];
 const lentMoves = l => { const s = l.dir==='lent'?-1:1; return [[l.account,s*l.amount,l.date],...l.payments.map(p=>[p.account,-s*p.amount,p.date])]; };
 const depMoves = d => [...d.payments.map(x=>[x.account,-x.amount,x.date]),...(d.closed?[[d.closed.account,d.closed.amount,d.closed.date]]:[])];
 function balances(upTo='9999-12-31'){
@@ -145,30 +148,33 @@ function health(m){
 function forecast(){
   const now = today(), m = now.slice(0,7), last = new Date(+m.slice(0,4), +m.slice(5), 0).getDate(), end = m+'-'+String(last).padStart(2,'0');
   let value = sum(Object.values(balances(now)),x=>x);
-  for (const t of db.tx) if (t.date>now && t.date<=end && t.type!=='transfer') value += t.type==='income'?t.amount:-t.amount;
-  for (const r of db.recurring) for (let n=r.count; n<r.count+10; n++){ const d=step(r.start,r.freq,n); if (d>end) break; if (r.type!=='transfer') value += r.type==='income'?r.amount:-r.amount; }
+  for (const t of db.tx) if (t.date>now && t.date<=end && t.type!=='transfer' && t.type!=='treat') value += t.type==='income'?t.amount:-t.amount;
+  for (const r of db.recurring) for (let n=r.count; n<r.count+10; n++){ const d=step(r.start,r.freq,n); if (d>end) break; const p=planOf(r,d); if (r.type!=='transfer' && !p.treat) value += r.type==='income'?p.amount:-p.amount; }
   for (const b of db.bills) for (let n=0; n<10; n++){ const d = b.freq ? step(b.first||b.due,b.freq,(b.count||0)+n) : b.due; if (d>end) break; value -= b.amount; if (!b.freq) break; }
-  for (const d of db.deposits) if (!d.closed && d.kind==='dps') for (let n=d.count; n<d.months; n++){ if (addMonths(d.start,n)>end) break; value -= d.amount; }
+  for (const d of db.deposits) if (!d.closed && d.kind==='dps') for (let n=d.count; n<d.months; n++){ if (addMonths(d.start,n)>end) break; if (!planOf(d,addMonths(d.start,n)).treat) value -= d.amount; }
   const from = addMonths(now,-1), daily = sum(db.tx.filter(t=>t.type==='expense' && !t.auto && t.date>from && t.date<=now && baseCat(t.category)!=='House rent'))/30;
   return round(value - daily*(last - +now.slice(8)));
 }
+// One coming payment of a repeating entry or a DPS can be different: x.next = {date, account, to, amount}. It is used for that date only and then forgotten. No account means that someone else pays it.
+const dueOf = x => x.kind ? addMonths(x.start,x.count) : step(x.start,x.freq,x.count);
+const planOf = (x,date=dueOf(x)) => { const p = x.next; return p && p.date===date && [p.account,p.to].every(id=>!id||acct(id)) ? {...x,...p,treat:!p.account} : x; };
 const waiting = new Set();   // automatic entries whose account does not have enough money yet; they are added once it does
-const waitPill = id => { const a = waiting.has(id) && acct([...db.recurring,...db.deposits].find(x=>x.id===id)?.account); return waiting.has(id) ? ` <span class="pill bad">${a && a.kind==='card' && !a.limit?'Card limit needed':'Not enough money'}</span>` : ''; };
+const waitPill = id => { const a = waiting.has(id) && acct([...db.recurring,...db.deposits].filter(x=>x.id===id).map(x=>planOf(x).account)[0]); return waiting.has(id) ? ` <span class="pill bad">${a && a.kind==='card' && !a.limit?'Card limit needed':'Not enough money'}</span>` : ''; };
 function postRecurring(){
   let n = 0, before; const now = today();
   do {   // again after money came in, so a salary added in the same go can pay the rent
     before = n; waiting.clear();
     for (const r of db.recurring) for (let i=0;i<600;i++){
       const date = step(r.start,r.freq,r.count); if (date>now) break;
-      const id='r'+r.id+'-'+date; if (db.tx.some(t=>t.id===id)){ r.count++; continue; }   // the same on every device, so it is never added twice
-      const t = {id,type:r.type,amount:r.amount,category:r.category,sub:r.sub||'',account:r.account,to:r.to,note:r.note,date,auto:true,rec:r.id,brand:r.brand||'',...(r.shop?{shop:r.shop}:{}),...(r.via?{via:r.via}:{})};
+      const id='r'+r.id+'-'+date; if (db.tx.some(t=>t.id===id)){ r.count++; delete r.next; continue; }   // the same on every device, so it is never added twice
+      const p = planOf(r,date), t = {id,type:p.treat?'treat':r.type,amount:p.amount,category:r.category,sub:r.sub||'',account:p.account,to:p.to,note:r.note,date,auto:true,rec:r.id,brand:r.brand||'',...(r.shop?{shop:r.shop}:{}),...(r.via?{via:r.via}:{})};
       if (lacks(txMoves(t),[],now)){ waiting.add(r.id); break; }
-      db.tx.push(t); r.count++; n++;
+      db.tx.push(t); r.count++; delete r.next; n++;
     }
     for (const d of db.deposits) if (!d.closed) for (let i=0;i<600 && d.count<(d.kind==='dps'?d.months:1);i++){
       const date = addMonths(d.start,d.count); if (date>now) break;
-      if (lacks([[d.account,-d.amount,date]],[],now)){ waiting.add(d.id); break; }
-      d.payments.push({date,amount:d.amount,account:d.account}); d.count++; n++;
+      const p = planOf(d,date); if (lacks([[p.account,-d.amount,date]],[],now)){ waiting.add(d.id); break; }
+      d.payments.push({date,amount:d.amount,account:p.account,...(p.treat?{treat:true}:{})}); d.count++; delete d.next; n++;
     }
   } while (waiting.size && n>before);
   return n;
@@ -178,7 +184,7 @@ const dueBills = () => { const soon = new Date(); soon.setDate(soon.getDate()+7)
 function valid(d){
   const num = n => typeof n==='number' && isFinite(n), str = s => typeof s==='string', arr = (a,f) => Array.isArray(a) && a.every(x=>x && f(x));
   if (!d || ![1,2].includes(d.version) || !str(d.currency) || !d.budgets || typeof d.budgets!=='object') return false;
-  if (!arr(d.tx,t=>num(t.amount)&&str(t.date)&&['income','expense','transfer'].includes(t.type))) return false;
+  if (!arr(d.tx,t=>num(t.amount)&&str(t.date)&&['income','expense','transfer','treat'].includes(t.type))) return false;
   if (!arr(d.goals,g=>num(g.target)&&arr(g.deposits,x=>num(x.amount))) || !arr(d.worth,w=>num(w.amount))) return false;
   if (d.renames!==undefined && !arr(d.renames,x=>str(x.kind)&&str(x.from)&&str(x.to))) return false;
   if (d.places!==undefined && !arr(d.places,p=>str(p.id)&&str(p.name)&&(p.group===undefined||str(p.group)))) return false;
