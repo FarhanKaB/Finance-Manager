@@ -32,17 +32,21 @@ document.addEventListener('toggle',e=>{ const {loan,cat} = e.target.dataset||{};
 const WHEN = {day:'on this day',month:'this month',year:'this year',custom:'on these dates'};
 // budgets and the health score are counted by month, so their month is named when the page shows something else
 const budgetMonth = p => p.kind==='month' ? '' : ', '+monthName.format(parse(month+'-01'));
+// what is different about the coming payment, and the instalments a DPS has received
+const planText = x => { const p = planOf(x); return p===x ? '' : ` <span class="pill warn">This time: ${[p.treat?'paid by someone':(x.type==='income'?'into ':'from ')+esc(acctName(p.account))+(p.to?' to '+esc(acctName(p.to)):''),p.amount!==x.amount?money(p.amount):''].filter(Boolean).join(', ')}</span>`; };
+const changeLink = x => btn('change-next','Change',x.id,'link').replace('<button','<button title="Pay only this one differently"');
+const instalments = d => `<details class="dep-pays" data-loan="${esc(d.id)}" ${loansOpen.has(d.id)?'open':''}><summary>${many(d.payments.length,'instalment')} paid</summary>${d.payments.map((p,i)=>({p,i})).sort((a,b)=>b.p.date.localeCompare(a.p.date)).map(({p,i})=>`<div class="dep-pay"><div>${p.treat?TREAT:acct(p.account)?'<span class="via">From '+acctTag(p.account)+'</span>':'Paid before you added it here'}<small>${dayText(p.date)}</small></div><b>${money(p.amount)}</b>${d.closed?'':btn('edit-inst','Change',d.id+'|'+i,'link')}</div>`).join('')}</details>`;
 const views = {
   'DPS & FDR'(){
     const open = db.deposits.filter(d=>!d.closed);
     const box = kind => { const list = db.deposits.filter(d=>d.kind===kind);
       return list.map(d=>{ const paid = sum(d.payments), est = worthAt(d), end = addMonths(d.start,d.months), total = kind==='dps'?d.months:1;
         const status = d.closed ? `Closed on ${dayText(d.closed.date)}, received ${money(d.closed.amount)}` : today()>=end ? (d.payments.length ? 'Matured. Record the money you received.' : 'The term is over, but nothing was paid into it. Delete it if you did not open it.')
-          : kind==='dps' && d.count<d.months ? `Next deduction ${money(d.amount)} on ${dayText(addMonths(d.start,d.count))} from ${esc(acctName(d.account))}` : d.count ? `Matures on ${dayText(end)}` : `Will be deducted on ${dayText(d.start)} from ${esc(acctName(d.account))}`;
+          : kind==='dps' && d.count<d.months ? `Next deduction ${money(d.amount)} on ${dayText(addMonths(d.start,d.count))}${planOf(d).treat?', paid by someone':' from '+esc(acctName(planOf(d).account))}${planOf(d)===d?'':', this time only'}` : d.count ? `Matures on ${dayText(end)}` : `Will be deducted on ${dayText(d.start)} from ${esc(acctName(d.account))}`;
         return `<div class="card"><div class="row"><h3 class="name">${depTile(d)}<span>${esc(d.name)}${depBank(d)&&!low(d.name).includes(low(depBank(d)))?`<small class="mute dep-at">${esc(depBank(d))}</small>`:''}</span></h3><span class="pill ${d.closed?'':today()>=end?'bad':'good'}">${d.closed?'Closed':today()>=end?'Matured':'Running'}</span></div>
           <div class="row"><span class="mute">${kind==='dps'?money(d.amount)+' a month':money(d.amount)+' once'}, ${d.rate}% for ${d.months} months</span><b>${money(paid)} ${kind==='dps'?`paid (${d.count} of ${total})`:'deposited'}</b></div>${prog(d.count,total)}
-          <div class="row"><span>Estimated at maturity (${dayText(end)}): <b class="good">${money(est.maturity)}</b></span></div><p class="mute">${status}${waitPill(d.id)}</p>
-          <div class="row"><span></span><span>${d.closed||!d.payments.length?'':btn('close-dep',today()>=end?'Receive money':'Close early',d.id,'soft')} ${actions('dep',d.id)}</span></div></div>`; }).join('') || '<div class="card mute">Nothing added yet.</div>'; };
+          <div class="row"><span>Estimated at maturity (${dayText(end)}): <b class="good">${money(est.maturity)}</b></span></div><p class="mute">${status}${waitPill(d.id)}</p>${kind==='dps'&&d.payments.length?instalments(d):''}
+          <div class="row"><span></span><span>${d.closed||!d.payments.length?'':btn('close-dep',today()>=end?'Receive money':'Close early',d.id,'soft')} ${kind==='dps'&&!d.closed&&d.count<d.months?btn('change-next','Change next one',d.id):''} ${actions('dep',d.id)}</span></div></div>`; }).join('') || '<div class="card mute">Nothing added yet.</div>'; };
     return head('DPS & FDR', add('new-dps','DPS')+add('new-fdr','FDR')) +
       `<div class="grid">${card('Money in running DPS and FDR',money(sum(open.flatMap(d=>d.payments))))}${card('Monthly DPS deduction',money(sum(open.filter(d=>d.kind==='dps'&&d.count<d.months))))}${card('Estimated at maturity',money(sum(open,d=>worthAt(d).maturity)),'good')}</div>
       <p class="mute">Deductions are added when you open or unlock the app. Estimates use the rate and tax you type; your bank's figure may differ.</p>
@@ -122,7 +126,7 @@ const views = {
     const cats = [...new Set([...Object.keys(db.cats.expense),...Object.keys(db.cats.income),...db.tx.map(t=>t.category).filter(Boolean),...(f.cat?[f.cat]:[])])], shopsUsed = [...new Set([...db.tx.flatMap(t=>[t.shop,t.via]).filter(Boolean),...(f.shop?[f.shop]:[])])].sort((a,b)=>a.localeCompare(b));
     return head('Transactions', btn('imports','Imported files')+btn('csv','Import CSV')+add('new-tx','Transaction')) + `<div class="card"><div class="fields">
       <label>Search<input data-filter="q" value="${esc(f.q)}"></label><label>From<input type="date" data-filter="from" value="${f.from}"></label><label>To<input type="date" data-filter="to" value="${f.to}"></label>
-      <label>Account${sel('account',[['','All accounts'],...accountOpts()],f.account)}</label><label>Type${sel('type',[['','All types'],['income','Income'],['expense','Expense'],['transfer','Moved money'],['loan','Lent & borrowed']],f.type)}</label><label>Category${sel('cat',[['','All categories'],...names(cats)],f.cat)}</label>${shopsUsed.length?`<label>Shop, company or app${sel('shop',[['','All'],...names(shopsUsed)],f.shop||'')}</label>`:''}</div><div id="list">${txTable()}</div></div>`;
+      <label>Account${sel('account',[['','All accounts'],...accountOpts()],f.account)}</label><label>Type${sel('type',[['','All types'],['income','Income'],['expense','Expense'],['transfer','Moved money'],['loan','Lent & borrowed'],['treat',TREAT]],f.type)}</label><label>Category${sel('cat',[['','All categories'],...names(cats)],f.cat)}</label>${shopsUsed.length?`<label>Shop, company or app${sel('shop',[['','All'],...names(shopsUsed)],f.shop||'')}</label>`:''}</div><div id="list">${txTable()}</div></div>`;
   },
   'Accounts'(){
     const { bal, cash } = totals(), n = db.accounts.length;
@@ -141,7 +145,7 @@ const views = {
     const groups = [group('Cash and wallets',wallets,wallets.map(plain).join('')),group('Banks',inBank,bankRows),group('Credit cards',cards,cardRows)].filter(Boolean);
     const quick = readyNames().map(name=>btn('quick-account',accountTile({name,kind:READY.find(r=>r[0]===name)[1]})+esc(name),name)).join('');
     return head('Accounts', btn('new-transfer','⇄ Move money')+add('new-account','Account')) + `<div class="card acc-total"><div><div class="mute">Total across accounts</div><div class="big ${cash<0?'bad':''}">${money(cash)}</div></div><span class="pill">${n} account${n===1?'':'s'}</span></div>
-      ${belowZero().map(([a,v])=>`<p class="bad">${esc(pickName(a))} is at ${money(v)}. An account cannot hold less than zero, so an income is missing or its opening balance is too low.</p>`).join('')}${db.tx.some(t=>t.date>today())?'<p class="mute">Entries dated later are not counted yet.</p>':''}<div class="accs n${groups.length}">${groups.join('')}</div>${quick?`<div class="card"><h3>Add an account</h3><p class="mute">Pick one and enter the money in it now.</p><div class="quick">${quick}</div></div>`:''}`;
+      ${belowZero().map(([a,v])=>`<p class="bad">${esc(pickName(a))} is at ${money(v)}. An account cannot hold less than zero, so an income is missing or its opening balance is too low.</p>`).join('')}${db.tx.some(t=>t.date>today()&&t.type!=='treat')?'<p class="mute">Entries dated later are not counted yet.</p>':''}<div class="accs n${groups.length}">${groups.join('')}</div>${quick?`<div class="card"><h3>Add an account</h3><p class="mute">Pick one and enter the money in it now.</p><div class="quick">${quick}</div></div>`:''}`;
   },
   'Budgets'(){
     const all = inMonth(month,'expense'), isCash = t => acct(t.account)?.kind==='cash', total = budgetTotal(), now = today(), current = month===now.slice(0,7);
@@ -165,10 +169,10 @@ const views = {
   },
   'Bills & recurring'(){
     const bills = [...db.bills].sort((a,b)=>a.due.localeCompare(b.due)).map(b=>`<tr><td><span class="name">${tile(pick(b))}${esc(b.name)}</span></td><td class="${b.due<today()?'bad':''}">${dayText(b.due)}</td><td>${esc(b.freq||'once')}</td><td class="num">${money(b.amount)}</td><td class="num">${btn('pay','Mark paid',b.id,'primary')} ${actions('bill',b.id)}</td></tr>`);
-    const rec = db.recurring.map(r=>`<tr><td><span class="name">${tile(pick(r))}${esc(r.note||r.category||'Move money')}</span></td><td>${esc(r.type)}</td><td>${esc(r.freq)}</td><td>${dayText(step(r.start,r.freq,r.count))}${waitPill(r.id)}</td><td class="num">${money(r.amount)}</td><td class="num">${actions('recurring',r.id)}</td></tr>`);
-    const dps = dpsAhead().map(({d,date})=>`<tr><td><span class="name">${depTile(d)}${esc(d.name)}</span></td><td style="white-space:nowrap">${date}${waitPill(d.id)}</td><td class="num">${money(d.amount)}</td></tr>`);
+    const rec = db.recurring.map(r=>`<tr><td><span class="name">${tile(pick(r))}${esc(r.note||r.category||'Move money')}</span></td><td>${esc(r.type)}</td><td>${esc(r.freq)}</td><td><span>${dayText(dueOf(r))} ${changeLink(r)}${waitPill(r.id)}${planText(r)}</span></td><td class="num">${money(r.amount)}</td><td class="num">${actions('recurring',r.id)}</td></tr>`);
+    const dps = dpsAhead().map(({d,date})=>`<tr><td><span class="name">${depTile(d)}${esc(d.name)}</span></td><td><span>${dayText(date)} ${changeLink(d)}${waitPill(d.id)}${planText(d)}</span></td><td class="num">${money(d.amount)}</td></tr>`);
     return head('Bills & recurring', add('new-bill','Bill')+add('new-recurring','Recurring entry')) +
-      `<div class="card"><h3>Bills to pay</h3>${table(['Bill','Due','Repeats','Amount',''],bills)}</div><div class="card"><h3>Recurring entries</h3><p class="mute">These are added for you when their date arrives and the account has enough money. Use a bill instead if you want to confirm each payment.</p>${table(['Name','Type','Repeats','Next date','Amount',''],rec)}</div>` +
+      `<div class="card"><h3>Bills to pay</h3>${table(['Bill','Due','Repeats','Amount',''],bills)}</div><div class="card"><h3>Recurring entries</h3><p class="mute">These are added for you when their date arrives and the account has enough money. If one of them will be paid differently, press Change beside its date. Use a bill instead if you want to confirm each payment.</p>${table(['Name','Type','Repeats','Next date','Amount',''],rec)}</div>` +
       (dps.length?`<div class="card"><div class="row"><h3>Automatic DPS instalments</h3><button class="link" data-tab="DPS &amp; FDR">Open DPS & FDR</button></div><p class="mute">The app records these on their date, so there is nothing to mark as paid.</p>${table(['DPS','Next date','Amount'],dps)}</div>`:'');
   },
   'Savings goals'(){
@@ -252,12 +256,12 @@ let setPage = 'Appearance', catType = 'expense';   // where the person is inside
 function filtered(){
   const f = filter, q = f.q.toLowerCase();
   return [...db.tx,...loanMoves()].filter(t=>(!f.from||t.date>=f.from) && (!f.to||t.date<=f.to) && (!f.account||t.account===f.account||t.to===f.account) && (!f.type||t.type===f.type) && (!f.cat||t.category===f.cat) && (!f.shop||t.shop===f.shop||t.via===f.shop)
-    && (!q || `${t.category||''} ${t.sub||''} ${t.shop||''} ${t.via||''} ${t.note||''}`.toLowerCase().includes(q))).sort((a,b)=>b.date.localeCompare(a.date));
+    && (!q || `${t.category||''} ${t.sub||''} ${t.shop||''} ${t.via||''} ${t.note||''} ${t.type==='treat'?TREAT:''}`.toLowerCase().includes(q))).sort((a,b)=>b.date.localeCompare(a.date));
 }
 function txTable(){
   const all = filtered(), size = 100, pages = Math.max(1,Math.ceil(all.length/size)); filter.page = Math.min(filter.page,pages-1);
   const rows = all.slice(filter.page*size,(filter.page+1)*size).map(t=>`<tr><td class="tx-date">${esc(t.date)}</td><td><span class="name">${tile(t.type==='transfer'?'transfer':pick(t))}${t.type==='transfer'?'Moved money':`<span>${esc(t.category)}${t.sub?' › '+esc(t.sub):''}${whereTag(t)}</span>`}</span></td><td>${acctPath(t)}</td><td>${esc(t.note)}</td><td class="num ${t.type==='income'?'good':t.type==='expense'?'bad':''}">${t.type==='income'?'+':t.type==='expense'?'-':''}${money(t.amount)}</td><td class="num">${t.type==='loan'?'<button data-tab="Lent &amp; borrowed">Open</button>':actions('tx',t.id)}</td></tr>`);
-  return `<p class="mute">${all.length} entries. Income ${money(sum(all.filter(t=>t.type==='income')))}, expenses ${money(sum(all.filter(t=>t.type==='expense')))}.</p>` + table(['Date','Category','Account','Note','Amount',''],rows,'No transactions match.')
+  return `<p class="mute">${all.length} entries. Income ${money(sum(all.filter(t=>t.type==='income')))}, expenses ${money(sum(all.filter(t=>t.type==='expense')))}${all.some(t=>t.type==='treat')?`, paid by someone ${money(sum(all.filter(t=>t.type==='treat')))}`:''}.</p>` + table(['Date','Category','Account','Note','Amount',''],rows,'No transactions match.')
     + (pages>1?`<div class="row"><button data-page="-1">Previous</button><span>Page ${filter.page+1} of ${pages}</span><button data-page="1">Next</button></div>`:'');
 }
 
@@ -288,7 +292,7 @@ function calculate(){
 const amountField = (v,label='Amount') => ({name:'amount',label,type:'number',min:0.01,value:v});
 const put = (list,item) => { const i=list.findIndex(x=>x.id===item.id); i<0 ? list.push(item) : list[i]=item; };
 const FREQ = [['monthly','Every month'],['weekly','Every week'],['yearly','Every year']];
-const acctPath = t => acctTag(t.account)+(t.type==='transfer'?' → '+acctTag(t.to):'');
+const acctPath = t => t.type==='treat' ? TREAT : acctTag(t.account)+(t.type==='transfer'?' → '+acctTag(t.to):'');
 // the likely From and To: a bank or wallet goes to cash, cash goes to a bank or wallet, and a card is paid from one
 function movePair(id){
   const list = db.accounts, main = list.filter(a=>a.kind==='bank'||a.kind==='mobile'), from = acct(id)||main[0]||list[0];
@@ -331,10 +335,10 @@ function wireHow(id){
   for (const s of [from,to]) s.addEventListener('change',()=>{ if (!PEOPLE[how.value]) how.value = howOf(from.value,to.value); });
 }
 // the amount comes after what, where and which account
-function txFields(t){
+function txFields(t,treats){
   return [{name:'type',label:'Type',value:t.type,options:[['expense','Expense'],['income','Income'],['transfer','Move money between my accounts']]},
     {name:'category',label:'Category',value:t.category,options:[]},{name:'sub',label:'Subcategory',value:t.sub,options:[]},{name:'shop',label:'Shop',value:t.shop||'',options:[[t.shop||'',t.shop||'']]},{name:'via',label:'Ordered through',value:t.via||'',options:[[t.via||'',t.via||'']]},
-    {name:'account',label:'Account',value:t.account,options:accountOpts()},{name:'to',label:'To',value:t.to||db.accounts[1]?.id||'new:',options:accountOpts()},
+    {name:'account',label:'Account',value:t.account,options:[...accountOpts(),...(treats?[['','Someone paid for me']]:[])]},{name:'to',label:'To',value:t.to||db.accounts[1]?.id||'new:',options:accountOpts()},
     amountField(t.amount)];
 }
 function wireTx(t){
@@ -350,6 +354,7 @@ function wireTx(t){
   el('sub').onchange = () => { fitShop(el('shop'),el('category').value,el('sub').value); shops(); };
   const type = () => { const k=el('type').value; show('category',k!=='transfer'); show('to',k==='transfer'); if (k!=='transfer' && el('to').value==='new:'){ el('to').selectedIndex=0; el('to').dispatchEvent(new Event('change')); }
     if (k==='transfer' && el('to').value===el('account').value){ el('to').value = db.accounts.find(a=>a.id!==el('account').value)?.id||'new:'; el('to').dispatchEvent(new Event('change')); }
+    el('account').closest('[data-f]').classList.toggle('no-treat',k!=='expense'); if (k!=='expense' && !el('account').value){ el('account').value = db.accounts[0].id; el('account').dispatchEvent(new Event('change')); }
     if (k!=='transfer'){ const list=Object.keys(db.cats[k]); if (t.category && t.type===k && !list.includes(t.category)) list.push(t.category); el('category').innerHTML=opts(names(list),t.category); subs(); } else { show('sub',false); subPicker(el('sub')); shops(); } };
   // moving money: From and To, a swap button and what each account will hold
   const from = el('account'), to = el('to'), box = document.createElement('div'); box.className = 'move';
@@ -359,7 +364,8 @@ function wireTx(t){
     if (!(el('date')?.value>today())) for (const [id,v] of Object.entries(balances(today()))) bal[id] = Math.min(bal[id],v);   // money dated later is not there yet
     if (t.id && !('freq' in t)) for (const [id,n] of [...txMoves(t),...txMoves(feeOf(t))]) if (id in bal) bal[id]=round(bal[id]-n);
     const line = (s,d) => { const now = s.value==='new:' ? +$(`#form [name=${s.name}_open]`)?.value||0 : bal[s.value]||0, then = round(now+d), name = s.value.startsWith('new:')?'New account':acctName(s.value); return `${esc(name)}: ${money(now)}${d?` → <b class="${then<0&&acct(s.value)?.kind!=='card'?'bad':''}">${money(then)}</b>`:''}`; };
-    box.querySelector('p').innerHTML = person ? line(from,(person[0]==='expense'?-n:n)-cost) : from.value===to.value && !from.value.startsWith('new:') ? 'Choose two different accounts.' : line(from,-n-cost)+'<br>'+line(to,n); };
+    const treat = !!person && !from.value; if (el('fee')) show('fee',!treat);
+    box.querySelector('p').innerHTML = treat ? 'Your balance does not change, and this is not counted as your spending. You can write the name in the note.' : person ? line(from,(person[0]==='expense'?-n:n)-cost) : from.value===to.value && !from.value.startsWith('new:') ? 'Choose two different accounts.' : line(from,-n-cost)+'<br>'+line(to,n); };
   box.querySelector('button').onclick = () => { [from.value,to.value] = [to.value,from.value]; for (const s of [from,to]) s.dispatchEvent(new Event('change')); };
   el('date')?.addEventListener('change',showMove); for (const s of [from,to]){ s.addEventListener('change',showMove); s.closest('[data-f]').addEventListener('input',showMove); } el('amount').addEventListener('input',showMove); el('fee')?.addEventListener('input',showMove);
   el('type').onchange=()=>{ type(); showMove(); }; el('category').onchange=()=>{ chosen=true; fitShop(el('shop'),el('category').value,''); subs(); }; type(); showMove();
@@ -381,11 +387,12 @@ function saveFee(t,amount,before){
   put(db.tx,{type:'expense',category:CHARGES,sub,auto:t.auto,brand:'',...old,id:old?old.id:t.id+'-fee',feeOf:t.id,amount,account:t.account,date:t.date,note:!old||old.note===before?feeNote(t):old.note});
 }
 function editTx(t={type:'expense',date:today(),account:db.accounts[0].id},id=''){
+  if (t.type==='treat') t = {...t,type:'expense',account:''};   // in the form it is an expense without an account
   const moving = t.type==='transfer', isFee = !!t.feeOf, feeBefore = t.id ? feeNote(t) : '';
-  ask(moving?(t.id?'Edit moved money':'Move money'):t.id?'Edit transaction':'New transaction', [...(moving&&!t.id?[{name:'how',label:'What happened?',value:howOf(t.account,t.to),options:howOpts()},{name:'person',label:'Who',value:''},{name:'loan',label:'Which one?',options:[]}]:[]),...txFields(t),
+  ask(moving?(t.id?'Edit moved money':'Move money'):t.id?'Edit transaction':'New transaction', [...(moving&&!t.id?[{name:'how',label:'What happened?',value:howOf(t.account,t.to),options:howOpts()},{name:'person',label:'Who',value:''},{name:'loan',label:'Which one?',options:[]}]:[]),...txFields(t,!isFee&&!(moving&&!t.id)),
     ...(isFee?[]:[{name:'fee',label:'Bank fee / service charge (optional)',type:'number',min:0,value:feeOf(t)?.amount,optional:true}]),
     {name:'date',label:'Date',type:'date',value:t.date},{name:'note',label:'Note (optional)',value:t.note,optional:true}
-  ], v => { const cost = round(+v.fee||0); delete v.fee; const person = PEOPLE[v.how], who = (v.person||'').trim(), loan = LOAN_HOW[v.how], old = loan?.[1] && db.loans.find(l=>l.id===v.loan); delete v.how; delete v.person; delete v.loan;
+  ], v => { const cost = v.account ? round(+v.fee||0) : 0; delete v.fee; const person = PEOPLE[v.how], who = (v.person||'').trim(), loan = LOAN_HOW[v.how], old = loan?.[1] && db.loans.find(l=>l.id===v.loan); delete v.how; delete v.person; delete v.loan;
     const fee = cost ? [[v.account,-cost,v.date]] : [];
     if (loan){ const amount = +v.amount; if (!loan[1] && !who) return 'Type the name of the person.';
       if (loan[1]){ if (!old) return 'Choose who it is for.'; if (amount>owing(old)) return 'That is more than what is outstanding.'; if (v.date<old.date) return EARLY; }
@@ -397,6 +404,7 @@ function editTx(t={type:'expense',date:today(),account:db.accounts[0].id},id='')
     if (person && !who) return 'Type the name of the person.';
     if (isFee && v.type!=='expense') return 'A bank fee is always an expense.';
     if (!cleanTx(v,t)) return 'Choose two different accounts.';
+    if (!v.account){ if (v.type!=='expense' || isFee) return 'Choose an account.'; v.type = 'treat'; }
     const short = lacks([...txMoves(v),...fee],t.id?[...txMoves(t),...txMoves(feeOf(t))]:[]); if (short) return short;
     if (person){ v.note = person[2]+' '+who+(v.note.trim()?' · '+v.note.trim():''); if (v.category===person[1]) db.cats[person[0]][person[1]] ||= []; }
     const saved = {...v,id:t.id||uid(),auto:t.auto,rec:t.rec,brand:keepBrand(t,v),...(isFee?{feeOf:t.feeOf}:{})}; put(db.tx,saved); if (!isFee) saveFee(saved,cost,feeBefore); showDate(v.date); });
@@ -412,7 +420,7 @@ function editRecurring(r={type:'expense',start:today(),account:db.accounts[0].id
     let old = 0; if (!same) while (old<=600 && step(v.start,v.freq,old)<today()) old++;   // a mistyped year would add years of entries
     if (old>600) return 'That is more than 600 entries before today. Choose a later first date.';
     if (old && !sure(`This adds ${old} ${old===1?'entry':'entries'} dated before today, from ${onDay(v.start)}, and changes your balance.\n\nAdd ${old===1?'it':'them'}?`)) return true;
-    put(db.recurring,{...v,brand:keepBrand(r,v),id:r.id||uid(),start:same?r.start:v.start,count:same?r.count:0}); postRecurring(); });
+    put(db.recurring,{...v,brand:keepBrand(r,v),id:r.id||uid(),start:same?r.start:v.start,count:same?r.count:0,...(same&&r.next&&v.type===r.type?{next:r.next}:{})}); postRecurring(); });
   wireTx(r);
 }
 function editBill(b={due:today(),freq:'monthly',category:'Utilities',account:db.accounts[0].id}){ ask(b.id?'Edit bill':'New bill', [
@@ -425,6 +433,42 @@ function editBill(b={due:today(),freq:'monthly',category:'Utilities',account:db.
   const cat = $('#form [name=category]'), sub = $('#form [name=sub]'), shop = $('#form [name=shop]'), shops = () => { const on = hasShop(cat.value,sub.value)||(!!b.shop&&cat.value===b.category); shopPicker(shop,on,cat.value,sub.value); viaPicker($('#form [name=via]'),on,cat.value,sub.value,cat.value===b.category?b.via:''); };
   const fill = same => { const list = db.cats.expense[cat.value]||[], keep = b.sub&&cat.value===b.category&&!list.includes(b.sub)?[...list,b.sub]:list; sub.innerHTML = opts([['','None'],...names(keep)],same?sub.value:b.sub); $('#form [data-f=sub]').style.display = keep.length?'':'none'; shops(); subPicker(sub,shop.disabled?'':shop.value,cat.value); };
   cat.onchange = () => { fitShop(shop,cat.value,''); fill(); }; sub.onchange = () => { fitShop(shop,cat.value,sub.value); shops(); }; shop.onchange = () => { fillItem(sub,shop.value,cat.value); fill(true); }; fill(); }
+// ---------- one payment that is different ----------
+const SOMEONE = ['','Someone paid for me'];
+// a line under the account choice: what it holds, and that only this payment changes
+function onceNote(text){
+  const s = $('#form [name=account]'), p = document.createElement('p'), bal = balances(); p.className = 'mute'; s.closest('[data-f]').after(p);
+  const draw = () => { const a = acct(s.value), fee = $('#form [data-f=fee]'); if (fee) fee.style.display = s.value ? '' : 'none';
+    p.innerHTML = (a ? `${esc(pickName(a))} has ${money(bal[a.id])}. ` : !s.value ? 'Your balance does not change. ' : '')+esc(text); }; s.addEventListener('change',draw); draw();
+}
+function payBill(b){
+  const due = b.due;
+  ask('Pay '+esc(b.name),[{name:'account',label:'How did you pay?',value:b.account,options:[...accountOpts(),SOMEONE]},amountField(b.amount),{name:'fee',label:'Bank fee / service charge (optional)',type:'number',min:0,optional:true},{name:'date',label:'Date paid',type:'date',value:today()},{name:'note',label:'Note (optional)',value:'',optional:true}], v=>{
+    const bill = db.bills.find(x=>x.id===b.id); if (!bill || bill.due!==due) return 'This bill was already marked as paid on another device.'; if (v.date>today()) return 'The date cannot be later than today.';
+    const cost = v.account ? round(+v.fee||0) : 0, note = v.note.trim(), t = {id:uid(),type:v.account?'expense':'treat',amount:round(+v.amount),category:bill.category,sub:bill.sub||'',account:v.account,note:bill.name+(note?' · '+note:''),date:v.date,brand:bill.brand||'',...(bill.shop?{shop:bill.shop}:{}),...(bill.via?{via:bill.via}:{})};
+    const short = lacks([...txMoves(t),...(cost?[[v.account,-cost,v.date]]:[])]); if (short) return short;
+    db.tx.push(t); saveFee(t,cost);
+    if (bill.freq){ bill.count=(bill.count||0)+1; bill.due=step(bill.first||bill.due,bill.freq,bill.count); } else db.bills=db.bills.filter(x=>x!==bill); },'Mark paid');
+  onceNote(b.freq?'This is only for this payment. The bill itself stays the same.':'');
+}
+function changeNext(x){
+  const date = dueOf(x), p = planOf(x), dep = !!x.kind, type = dep ? 'expense' : x.type, usual = acctName(x.account);
+  ask(esc(x.name||x.note||x.category||'Move money')+', '+onDay(date),[{name:'account',label:type==='expense'?'How will it be paid?':type==='income'?'Where will you receive it?':'From',value:p.account,options:[...accountOpts(),...(type==='expense'?[SOMEONE]:[])]},
+    ...(type==='transfer'?[{name:'to',label:'To',value:p.to,options:accountOpts()}]:[]),...(dep?[]:[amountField(p.amount)])], v=>{
+    const now = [...db.recurring,...db.deposits].find(o=>o.id===x.id); if (!now || dueOf(now)!==date) return 'This payment was already recorded.'; if (type==='transfer' && v.account===v.to) return 'Choose two different accounts.';
+    const amount = dep ? now.amount : round(+v.amount), moves = txMoves({type:v.account?type:'treat',account:v.account,to:v.to,amount,date}); if (date<=today()){ const short = lacks(moves,[],today()); if (short) return short; }
+    if (v.account===now.account && (v.to||'')===(now.to||'') && amount===now.amount) delete now.next; else now.next = {date,account:v.account,...(v.to?{to:v.to}:{}),...(amount===now.amount?{}:{amount})};
+    postRecurring(); });
+  onceNote(`This is only for ${onDay(date)}. After that it goes back to ${usual}.`);
+}
+function changeInstalment(d,i){
+  const p = d.payments[i]; if (!p) return;
+  ask(esc(d.name)+', '+onDay(p.date),[{name:'account',label:'How was it paid?',value:p.account,options:[...accountOpts(),p.account||p.treat?SOMEONE:['','Paid before you added it here']]}], v=>{
+    const list = db.deposits.find(x=>x.id===d.id)?.payments, now = list?.[i]?.date===p.date ? list[i] : list?.find(x=>x.date===p.date); if (!now) return 'This instalment is not there any more.';
+    const short = lacks([[v.account,-now.amount,now.date]],[[now.account,-now.amount,now.date]]); if (short) return short;
+    if (!v.account && now.account) now.treat = true; else if (v.account) delete now.treat; now.account = v.account; });
+  onceNote('This is only for this instalment.');
+}
 const KINDS = [['cash','Cash'],['bank','Bank'],['mobile','Mobile wallet'],['card','Credit card']], LABEL = 'Account name, like Savings, Salary or the last 4 digits';
 const taken = 'You already have an account with this name. Give this one a different name.';
 const editAccount = (a={kind:'mobile',opening:0}) => { if (a.id && a.kind==='bank') return editBank(a); ask(a.id?'Edit account':'New account', [
@@ -490,7 +534,7 @@ function editLoan(l={dir:'lent',date:today(),account:db.accounts[0].id,payments:
 const CSV_COLS = {type:/^type$/i,date:/^date$/i,name:/^(name|note|description)$/i,category:/^category$/i,sub:/^sub-?category$/i,shop:/^(shop|store|shop or company|bought (at|from)|where( did)? you bought( it)?)$/i,via:/^(ordered through|bought through|through|via|app)$/i,from:/^(from where|from|account|from account)$/i,to:/^(to where|to|to account)$/i,amount:/^amount/i,
   rate:/^interest( rate)?( ?%)?$/i,tax:/^tax( ?%)?$/i,months:/^months$/i,repeats:/^repeats$/i,paid:/^already paid$/i,interest:/^interest type$/i,limit:/^credit limit$/i,day:/^due day$/i,min:/^minimum payment$/i,bank:/^bank( or (finance )?company)?$/i};
 // listed in the order they are added, so accounts and goals exist before the rows that use them
-const CSV_TYPES = ['expense category','income category','account','budget','income','expense','transfer','bill','recurring income','recurring expense','recurring transfer','savings goal','goal deposit','goal withdrawal','dps','fdr','dps closed','fdr closed','lent','borrowed','repayment received','repayment made','asset','debt','extra debt payment'];
+const CSV_TYPES = ['expense category','income category','account','budget','income','expense','transfer','paid by someone','bill','recurring income','recurring expense','recurring transfer','savings goal','goal deposit','goal withdrawal','dps','fdr','dps closed','fdr closed','lent','borrowed','repayment received','repayment made','asset','debt','extra debt payment'];
 function csvAccount(name){
   const bank = BANKS.find(b=>low(name)===low(b)||low(name).startsWith(low(b)+' ')), label = bank ? name.trim().slice(bank.length).replace(/^[\s·-]+/,'') : '', full = bank ? bankName(bank,label) : name.trim();
   const old = db.accounts.find(a=>low(a.name)===low(full)); if (old || !full) return old?.id || '';
@@ -524,6 +568,8 @@ function csvRow(r,had){   // adds one row; returns false when it is already ther
     const x = t==='transfer' ? pair() : {account:t==='income'?money_in():money_out()}; if (t!=='transfer') Object.assign(x,bought(t,r.category||(t==='income'?'Other income':'Other')));
     if (!fresh('tx',o=>o.date===r.date&&o.type===t&&o.amount===amount&&(o.note||'')===r.name&&o.account===x.account&&(o.to||'')===(x.to||''))) return false;
     db.tx.push(brandToSub({id:uid(),type:t,amount,date:r.date,note:r.name,brand:t==='transfer'?'':brand,...x})); return true; }
+  if (t==='paid by someone'){ date(); pay(); const x = {account:'',...bought('expense',r.category||'Other')}; if (!fresh('tx',o=>o.date===r.date&&o.type==='treat'&&o.amount===amount&&(o.note||'')===r.name&&o.category===x.category&&(o.sub||'')===(x.sub||''))) return false;
+    db.tx.push(brandToSub({id:uid(),type:'treat',amount,date:r.date,note:r.name,brand,...x})); return true; }
   if (t==='bill'){ name(); date(); pay(); const f = freq(), account = money_out(), x = bought('expense',r.category||'Utilities');
     if (!fresh('bills',o=>low(o.name)===low(r.name)&&(o.first||o.due)===r.date)) return false; db.bills.push(brandToSub({id:uid(),name:r.name,amount,due:r.date,freq:f,...x,account,first:r.date,count:0,brand})); return true; }
   if (t.startsWith('recurring')){ date(); pay(); const type = t.split(' ')[1], x = type==='transfer' ? pair() : {account:type==='income'?money_in():money_out()}; if (type!=='transfer') Object.assign(x,bought(type,r.category||(type==='income'?'Other income':'Other')));
@@ -569,7 +615,7 @@ function importAll(rows,file,quiet){   // false when this is an ordinary bank fi
 const LISTS = {accounts:'account',tx:'entry',recurring:'recurring item',bills:'bill',goals:'savings goal',deposits:'DPS or FDR',loans:'loan',worth:'asset or debt'};
 const many = (n,w) => `${n} ${n===1?w:w==='entry'?'entries':w==='DPS or FDR'?'DPS or FDR':w==='asset or debt'?'assets or debts':w+'s'}`;
 const copyOf = x => JSON.parse(JSON.stringify(x));
-const accountUsers = d => [...d.tx,...d.recurring,...d.bills,...d.loans.flatMap(l=>[l,...l.payments]),...d.deposits.flatMap(x=>[x,...x.payments,x.closed||{}])];
+const accountUsers = d => [...d.tx,...d.recurring.flatMap(r=>[r,r.next||{}]),...d.bills,...d.loans.flatMap(l=>[l,...l.payments]),...d.deposits.flatMap(x=>[x,x.next||{},...x.payments,x.closed||{}])];
 // what is in "now" but not in "old"
 function whatWasAdded(old,now,file){
   const rec = {id:uid(),file:file||'CSV file',date:today(),ids:{},was:{},goal:[],loan:[],closed:[],budgets:{},cats:{income:{},expense:{}},extra:0};
@@ -680,7 +726,7 @@ function sheets(){
   const y = month.slice(0,4), months = Array.from({length:12},(_,i)=>y+'-'+String(i+1).padStart(2,'0')), { bal } = totals();
   const P = period(), when = P.kind==='year' ? y : P.kind==='month' ? month : P.from===P.to ? P.from : P.from+' to '+P.to;   // a sheet name has 31 letters at most
   return [
-    ['Transactions',[['Date','Type','Category','Subcategory','Shop','Ordered through','Account','To account','Note','Amount'],...[...db.tx].sort((a,b)=>a.date.localeCompare(b.date)).map(t=>[t.date,t.type,t.category,t.sub,t.shop||'',t.via||'',acctName(t.account),acctName(t.to),t.note,t.amount])]],
+    ['Transactions',[['Date','Type','Category','Subcategory','Shop','Ordered through','Account','To account','Note','Amount'],...[...db.tx].sort((a,b)=>a.date.localeCompare(b.date)).map(t=>[t.date,t.type==='treat'?'paid by someone':t.type,t.category,t.sub,t.shop||'',t.via||'',acctName(t.account),acctName(t.to),t.note,t.amount])]],
     ['Monthly '+y,[['Month','Income','Expenses','Saved'],...months.map(m=>{const i=sum(inMonth(m,'income')),e=sum(inMonth(m,'expense'));return [m,i,e,round(i-e)];})]],
     ['Shops '+when,[['Shop or company','Times','Spent'],...shopTotals(P).map(r=>[r.n,r.k,r.v])]],
     ['Apps '+when,[['App','Times','Spent'],...appTotals(P).map(r=>[r.n,r.k,r.v])]],
@@ -758,7 +804,7 @@ document.addEventListener('click', async e => {
     if (verb==='new' && kind!=='transfer') form();
     if (verb==='edit') form(find(db[key]));
     if (verb==='del'){
-      if (kind==='account' && (db.accounts.length===1 || [...db.tx,...db.recurring,...db.bills,...db.loans.flatMap(l=>[l,...l.payments]),...db.deposits.flatMap(d=>[d,...d.payments,d.closed||{}])].some(x=>x.account===id||x.to===id))) return say('This account is in use, so it cannot be deleted.');
+      if (kind==='account' && (db.accounts.length===1 || accountUsers(db).some(x=>x.account===id||x.to===id))) return say('This account is in use, so it cannot be deleted.');
       const x = find(db[key]), moves = !x ? [] : kind==='tx' ? [...txMoves(x),...txMoves(feeOf(x))] : kind==='loan' ? lentMoves(x) : kind==='dep' ? depMoves(x) : [], short = lacks([],moves); if (short) return say('This cannot be deleted yet. '+short+' '+FIRST);
       if (sure(kind==='tx' && feeOf({id}) ? 'Delete this entry and its bank fee?' : kind==='account' && Math.abs(x.opening)>0.004 ? `Delete ${pickName(x)}? It holds ${plain(balances()[id])}, and that will be gone from your total. To keep the money, move it to another account first.` : 'Delete this item?')){ db[key]=db[key].filter(x=>x.id!==id && !(kind==='tx' && x.feeOf===id)); commit(); }
     }
@@ -769,12 +815,9 @@ document.addEventListener('click', async e => {
   else if (act==='quick-account'){ const r=[['Cash','cash'],...READY].find(r=>r[0]===id); let name=id, k=2; while (name && nameTaken(name)) name=id+' '+k++; $('#dlg').close(); editAccount({name,kind:r?r[1]:'mobile',opening:0}); }
   if (act==='more-bank'){ $('#dlg').close(); newBank(id); }
   if (act==='new-transfer'){ editTx({type:'transfer',date:today(),...movePair(id)},id); }
-  if (act==='pay'){ const bill=find(db.bills), short=lacks([[bill.account,-bill.amount,today()]]);
-    if (short) return say(short+'\n\nTo pay from another account, edit the bill.');
-    if (!sure(`Record ${bill.name} as paid today?`)) return;
-    db.tx.push({id:uid(),type:'expense',amount:bill.amount,category:bill.category,sub:bill.sub||'',account:bill.account,note:bill.name,date:today(),brand:bill.brand||'',...(bill.shop?{shop:bill.shop}:{}),...(bill.via?{via:bill.via}:{})});
-    if (bill.freq){ bill.count=(bill.count||0)+1; bill.due=step(bill.first||bill.due,bill.freq,bill.count); } else db.bills=db.bills.filter(x=>x!==bill);
-    commit(); }
+  if (act==='pay') payBill(find(db.bills));
+  if (act==='change-next') changeNext(find([...db.recurring,...db.deposits]));
+  if (act==='edit-inst'){ const i = id.lastIndexOf('|'), d = db.deposits.find(x=>x.id===id.slice(0,i)); if (d) changeInstalment(d,+id.slice(i+1)); }
   if (act==='deposit'){ const g=find(db.goals);
     ask('Add or withdraw money',[{name:'amount',label:'Amount (use minus to withdraw)',type:'number'}], v=>{ const n=round(+v.amount), free=round(ownMoney()-setAside()); if (!n) return 'Type an amount.'; if (saved(g)+n<0) return 'You cannot withdraw more than you saved.'; if (n>0 && n>free+0.004) return `Not enough money. Your accounts have ${plain(ownMoney())} and ${plain(setAside())} of it is already set aside for goals, so you can add ${plain(Math.max(0,free))}.`; g.deposits.push({date:today(),amount:n}); }); }
   if (act==='del-repay'){ const [l,i] = id.split('|'), loan = db.loans.find(o=>o.id===l), x = loan?.payments[i], short = x ? lacks([],[lentMoves(loan)[+i+1]]) : ''; if (short) return say('This cannot be removed yet. '+short+' '+FIRST); if (x && sure(`Remove this repayment of ${db.currency}${x.amount.toLocaleString('en-IN')}?`)){ db.loans.find(o=>o.id===l).payments.splice(i,1); commit(); } }
@@ -783,7 +826,7 @@ document.addEventListener('click', async e => {
       v=>{ if (+v.amount>owing(l)) return 'That is more than what is outstanding.'; if (v.date<l.date) return EARLY; if (l.dir==='borrowed' && noAccount(v)) return NO_ACCOUNT; const short = lacks([[v.account,l.dir==='lent'?+v.amount:-v.amount,v.date]]); if (short) return short; l.payments.push({...v,amount:+v.amount}); }); }
   if (act==='add-cat') ask('New category',[{name:'name',label:'Name',length:40}], v=>{ const n=v.name.trim(); if (!n || n in {} || n.includes('|')) return 'Choose a different name.'; if (Object.keys(db.cats[id]).some(c=>low(c)===low(n))) return 'You already have this category.'; db.cats[id][n]=[]; });
   if (act==='add-sub'){ const [type,c]=id.split('|'); ask('New item in '+esc(c),[{name:'name',label:'Name',length:40}], v=>{ const n=v.name.trim(); if (!n) return 'Type a name.'; if (db.cats[type][c].some(s=>low(s)===low(n))) return 'This is already in the list.'; db.cats[type][c].push(n); }); }
-  if (act==='del-cat'){ const [type,c]=id.split('|'); if (Object.keys(db.cats[type]).length>1 && sure(`Delete the category ${c}?${type==='expense' && db.budgets[c]>0 ? `\n\nIts monthly budget of ${plain(db.budgets[c])} will be deleted too.` : ''}${usedBy(t=>t.category===c && (t.type||'expense')===type)}`)){ delete db.cats[type][c]; if (type==='expense') delete db.budgets[c]; commit(); } }
+  if (act==='del-cat'){ const [type,c]=id.split('|'); if (Object.keys(db.cats[type]).length>1 && sure(`Delete the category ${c}?${type==='expense' && db.budgets[c]>0 ? `\n\nIts monthly budget of ${plain(db.budgets[c])} will be deleted too.` : ''}${usedBy(t=>t.category===c && kindOf(t)===type)}`)){ delete db.cats[type][c]; if (type==='expense') delete db.budgets[c]; commit(); } }
   if (act==='pin') ask(hasPin?'Change or remove PIN':'Set PIN',[
     ...(hasPin?[{name:'old',label:'Current PIN',type:'password'}]:[]),
     {name:'a',label:hasPin?'New PIN (empty removes it)':'New PIN or password (6 or more)',type:'password',optional:hasPin},
