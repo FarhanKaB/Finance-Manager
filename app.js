@@ -167,7 +167,7 @@ function postRecurring(){
     for (const r of db.recurring) for (let i=0;i<600;i++){
       const date = step(r.start,r.freq,r.count); if (date>now) break;
       const id='r'+r.id+'-'+date; if (db.tx.some(t=>t.id===id)){ r.count++; delete r.next; continue; }   // the same on every device, so it is never added twice
-      const p = planOf(r,date), t = {id,type:p.treat?'treat':r.type,amount:p.amount,category:r.category,sub:r.sub||'',account:p.account,to:p.to,note:r.note,date,auto:true,rec:r.id,brand:r.brand||'',...(r.shop?{shop:r.shop}:{}),...(r.via?{via:r.via}:{})};
+      const p = planOf(r,date), t = {id,type:p.treat?'treat':r.type,amount:p.amount,category:r.category,sub:r.sub||'',account:p.account,to:p.to,note:r.note,...(r.note?{title:r.note}:{}),date,auto:true,rec:r.id,brand:r.brand||'',...(r.shop?{shop:r.shop}:{}),...(r.via?{via:r.via}:{})};
       if (lacks(txMoves(t),[],now)){ waiting.add(r.id); break; }
       db.tx.push(t); r.count++; delete r.next; n++;
     }
