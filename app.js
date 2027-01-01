@@ -276,19 +276,33 @@ function newAccount(name,bank='',label='',opening=0,limit=0,kind=''){
 }
 // How it was paid comes first: cash, a bank, a wallet or a card. Only then the accounts of that kind are shown.
 // The ordinary select stays underneath and holds the account.
-const PAY_KINDS = [['cash','Cash'],['bank','Bank'],['mobile','Mobile wallet'],['card','Credit card']], WHICH = {cash:'Which cash?',bank:'Which bank account?',mobile:'Which wallet?',card:'Which card?'}, ADD_ONE = {bank:'+ Add a bank account',mobile:'+ Add a wallet',card:'+ Add a card'};
+const PAY_KINDS = [['cash','Cash'],['bank','Bank'],['mobile','Wallet'],['card','Card']], WHICH = {cash:'Which cash?',bank:'Which bank account?',mobile:'Which wallet?',card:'Which card?'}, ADD_ONE = {bank:'+ Add a bank account',mobile:'+ Add a wallet',card:'+ Add a card'};
+const PAY_ICON = {cash:'<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 12h.01M18 12h.01"/>',bank:'<path d="M3.5 9.5 12 4.5l8.5 5zM5.5 9.5v8M10 9.5v8M14 9.5v8M18.5 9.5v8M3.5 19.5h17"/>',mobile:'<rect x="6.5" y="2.5" width="11" height="19" rx="2.8"/><path d="M10.5 18.5h3"/>',card:'<rect x="2.5" y="5" width="19" height="14" rx="2.8"/><path d="M2.5 9.8h19M6 15h4"/>'};
+const TICK = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5.2l2.1 2.1L8 3.2"/></svg>';
+// Beside each account: what it holds (for a card, the credit that is left). The chosen one also shows what is left after this entry.
+// change = what this entry does to the account chosen in each field, like {account:-150,to:150}
+function paintHolds(bal=balances(),change={}){
+  for (const e of document.querySelectorAll('#form [data-holds]')){
+    const a = acct(e.dataset.holds); if (!a) continue;
+    const owes = a.kind==='card' && !(a.limit>0), see = v => owes ? round(-v) : round(v+(a.kind==='card'?a.limit:0)), d = e.closest('[aria-pressed=true]') ? change[e.closest('[data-f]').dataset.f]||0 : 0, then = see((bal[a.id]||0)+d);
+    e.innerHTML = money(see(bal[a.id]||0)) + (!d ? '' : d<0 && then<-0.004 && !owes ? `<small class="bad">${money(-then)} short</small>` : `<small>${money(then)} ${d<0&&!owes?'left':'after'}</small>`); }
+}
 const payKind = a => PAY_KINDS.some(([k])=>k===a.kind) ? a.kind : 'bank';
 function wireAccounts(f){
   for (const n of ACCOUNT_FIELDS){ const s = f.querySelector(`select[name=${n}]`); if (!s) continue; s.hidden = true;
-    const pay = document.createElement('div'), list = document.createElement('div'), box = document.createElement('div'); pay.className = 'pay'; list.className = 'choices acc-rows'; box.className = 'acc-new'; s.after(pay,list,box);
-    const none = [...s.options].find(o=>!o.value), own = k => db.accounts.filter(a=>payKind(a)===k&&[...s.options].some(o=>o.value===a.id)); let asked = '';   // the kind that was pressed when there is no account of it yet
+    const [pay,list,box,some] = ['pay','acc-rows','acc-new','some'].map(c=>{ const d = document.createElement('div'); d.className = c; return d; }); s.after(pay,list,box,some);
+    const none = [...s.options].find(o=>!o.value), own = k => db.accounts.filter(a=>payKind(a)===k&&[...s.options].some(o=>o.value===a.id)); let asked = '', back = ['',''];   // asked: the kind that was pressed when there is no account of it yet. back: what was chosen before the switch was turned on
     const set = (v,k='') => { asked = k; s.value = v; s.dispatchEvent(new Event('change')); };
     // the account of this kind that was used last, but not the one at the other side when money is moved
     const likely = k => { const mine = own(k), other = f.querySelector(`select[name=${n==='to'?'account':'to'}]`), free = other && getComputedStyle(other.closest('[data-f]')).display!=='none' ? mine.filter(a=>a.id!==other.value) : mine, l = free.length ? free : mine; return (l.find(a=>a.id===db.tx.findLast(t=>l.some(a=>a.id===t.account))?.account) || l[0])?.id; };
     const show = () => { const v = s.value, a = acct(v), k = a ? payKind(a) : v==='new:' ? asked : '', mine = k ? own(k) : [];
-      pay.innerHTML = PAY_KINDS.map(([id,t])=>`<button type="button" data-pay="${id}" aria-pressed="${id===k}">${tile(id)}<span>${t}</span></button>`).join('') + (none?`<button type="button" class="pay-none" data-pay="" aria-pressed="${!v}">${esc(none.text)}</button>`:'');
-      list.innerHTML = !k || (k==='cash' && mine.length<2) || !mine.length ? '' : `<p>${WHICH[k]}</p>` + mine.map(a=>`<button type="button" data-acc="${esc(a.id)}" aria-pressed="${a.id===v}">${accountTile(a)}<span>${esc(pickName(a))}</span></button>`).join('') + (ADD_ONE[k]?`<button type="button" data-acc="new:" aria-pressed="${v==='new:'}">${ADD_ONE[k]}</button>`:'');
-      for (const b of pay.children) b.onclick = () => { const id = b.dataset.pay; if (id!==k || !id) set(id ? likely(id)||'new:' : '',id); pay.querySelector(`[data-pay="${id}"]`).focus({preventScroll:true}); };
+      pay.innerHTML = PAY_KINDS.map(([id,t])=>`<button type="button" data-pay="${id}" aria-pressed="${id===k}"><svg class="ln" viewBox="0 0 24 24" aria-hidden="true">${PAY_ICON[id]}</svg><span>${t}</span></button>`).join(''); pay.classList.toggle('off',!!none&&!v);
+      some.innerHTML = none ? `<button type="button" class="pay-none" data-pay="" role="switch" aria-checked="${!v}" aria-pressed="${!v}"><span>${esc(none.text)}${v?'':'<small>Your balance stays the same</small>'}</span><i></i></button>` : '';
+      list.setAttribute('role','group'); list.setAttribute('aria-label',WHICH[k]||'');
+      const row = a => { const bank = bankOf(a), [name,more] = a.kind==='bank' ? [bank,labelOf(a)||(sameBank(bank).length>1?'Main account':'')] : [a.name,a.kind==='card'?a.limit>0?'Credit left':'You owe':'']; return `<button type="button" data-acc="${esc(a.id)}" aria-pressed="${a.id===v}">${accountTile(a)}<span class="nm">${esc(name)}${more?`<small>${esc(more)}</small>`:''}</span><span class="bl" data-holds="${esc(a.id)}"></span><i class="rd">${TICK}</i></button>`; };
+      list.innerHTML = !k || !mine.length ? '' : mine.map(row).join('') + (ADD_ONE[k]?`<button type="button" class="ad" data-acc="new:" aria-pressed="${v==='new:'}"><i>+</i><span class="nm">${ADD_ONE[k].slice(2)}</span></button>`:''); paintHolds();
+      for (const b of pay.children) b.onclick = () => { const id = b.dataset.pay; if (id!==k) set(likely(id)||'new:',id); pay.querySelector(`[data-pay="${id}"]`).focus({preventScroll:true}); };
+      if (none) some.firstChild.onclick = () => { if (s.value){ back = [s.value,k]; set(''); } else set(...(back[0] ? back : [db.accounts[0]?.id||'new:',''])); some.firstChild.focus({preventScroll:true}); };
       for (const b of list.querySelectorAll('button')) b.onclick = () => { const id = b.dataset.acc; set(id,k); list.querySelector(`[data-acc="${CSS.escape(id)}"]`)?.focus({preventScroll:true}); };
       more(v,k); };
     // a new account, made when the entry is saved
@@ -304,12 +318,31 @@ function wireAccounts(f){
     s.addEventListener('change',()=>{ show(); asked = ''; }); show(); }
 }
 // done() may return an error string, which keeps the dialog open
+// The title and × stay at the top of every form, and Save stays at the bottom, so nobody has to scroll to leave or to save.
+const CROSS = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1L1 11"/></svg>';
+const formTop = title => `<div class="fh"><i class="grab"></i><div><h3>${title}</h3><button type="button" class="x" data-act="cancel" aria-label="Close">${CROSS}</button></div></div>`;
+let opened = null;   // what the form held when it was opened
+const formNow = () => JSON.stringify([...new FormData($('#form'))]);
+const stay = () => { $('#dlg .lv')?.remove(); $('#form').inert = false; };
+// × , Esc and a swipe down come here. It asks only when something was typed or chosen.
+function leave(){
+  const d = $('#dlg'), f = $('#form'); if (!d.open || d.querySelector('.lv')) return;
+  if (!f.querySelector('.fb') || opened===null || formNow()===opened) return d.close();
+  const q = document.createElement('div'); q.className = 'lv'; q.innerHTML = '<div role="alertdialog" aria-labelledby="lv-t"><h3 id="lv-t">Leave without saving?</h3><p>What you entered will be lost.</p><button type="button" class="primary">Keep editing</button><button type="button" class="no">Leave</button></div>';
+  const back = document.activeElement, keep = () => { stay(); if (f.contains(back)) back.focus({preventScroll:true}); };
+  q.querySelector('.primary').onclick = keep; q.onclick = e => { if (e.target===q) keep(); }; q.querySelector('.no').onclick = () => d.close();
+  f.inert = true; d.append(q); q.querySelector('.primary').focus();
+}
+$('#dlg').addEventListener('close',()=>{ if ($('#dlg').open) return; stay(); opened = null; });   // still open: another form took its place
+$('#dlg').addEventListener('cancel',e=>{ if (e.target===$('#dlg')){ e.preventDefault(); leave(); } });
+$('#dlg').addEventListener('scroll',()=>$('#dlg .fh')?.classList.toggle('sc',$('#dlg').scrollTop>4));
+document.addEventListener('keydown',e=>{ if (e.key!=='Escape' || e.defaultPrevented || !$('#dlg .fb')) return; e.preventDefault(); const q = $('#dlg .lv .primary'); if (q) q.click(); else leave(); });
 function ask(title, fields, done, ok='Save'){
-  const f = $('#form');
-  f.innerHTML = `<h3>${title}</h3>` + fields.map(x=>x.many ? `<fieldset class="many" data-f="${x.name}"><legend>${x.label}</legend><div>${x.many.map(o=>`<label><input type="checkbox" name="${x.name}" value="${esc(o)}" ${x.value.includes(o)?'checked':''}><span>${esc(o)}</span></label>`).join('')}</div><small>${x.note||''}</small></fieldset>` : `<${ACCOUNT_FIELDS.includes(x.name)?'div class="field" role="group"':'label'} data-f="${x.name}">${x.label}${x.options
-    ? `<select name="${x.name}">${(ACCOUNT_FIELDS.includes(x.name)?accountList:opts)(x.options,x.value)}</select>`
-    : `<input name="${x.name}" type="${x.type||'text'}" value="${esc(x.value)}" ${x.length?`maxlength="${x.length}"`:''} ${x.type==='number'?`step="any" max="${x.max||(['rate','tax'].includes(x.name)?100:1e12)}" `+(x.min!==undefined?`min="${x.min}"`:''):x.type==='date'?'min="1950-01-01" max="2099-12-31"':''} ${x.optional?'':'required'}>`}</${ACCOUNT_FIELDS.includes(x.name)?'div':'label'}>`).join('')
-    + `<div class="row"><button type="button" data-act="cancel">Cancel</button><button class="primary">${ok}</button></div>`;
+  const f = $('#form'); stay(); opened = null;
+  f.innerHTML = formTop(title) + fields.map(x=>x.many ? `<fieldset class="many" data-f="${x.name}"><legend>${x.label}</legend><div>${x.many.map(o=>`<label><input type="checkbox" name="${x.name}" value="${esc(o)}" ${x.value.includes(o)?'checked':''}><span>${esc(o)}</span></label>`).join('')}</div><small>${x.note||''}</small></fieldset>` : `<${x.seg||ACCOUNT_FIELDS.includes(x.name)?'div class="field" role="group"':'label'} data-f="${x.name}">${x.seg?'':x.label}${x.options
+    ? `<select name="${x.name}" ${x.seg?'hidden':''}>${(ACCOUNT_FIELDS.includes(x.name)?accountList:opts)(x.options,x.value)}</select>${x.seg?`<div class="sg" role="group" aria-label="${x.label}">${x.options.map(([v,t])=>`<button type="button" data-seg="${v}">${t}</button>`).join('')}</div>`:''}`
+    : `<input name="${x.name}" type="${x.type||'text'}" value="${esc(x.value)}" ${x.length?`maxlength="${x.length}"`:''} ${x.type==='number'?`step="any" max="${x.max||(['rate','tax'].includes(x.name)?100:1e12)}" `+(x.min!==undefined?`min="${x.min}"`:''):x.type==='date'?'min="1950-01-01" max="2099-12-31"':''} ${x.optional?'':'required'}>`}</${x.seg||ACCOUNT_FIELDS.includes(x.name)?'div':'label'}>`).join('')
+    + `<div class="fb"><button class="primary">${ok}</button></div>`;
   let busy = false;
   f.onsubmit = async e => { e.preventDefault(); if (busy) return; busy = true; try { await send(); } finally { busy = false; } };   // Save pressed twice adds one
   const send = async () => { const all = new FormData(f), v = Object.fromEntries(all), before = [...db.accounts]; for (const x of fields) if (x.many) v[x.name] = all.getAll(x.name);
@@ -324,7 +357,14 @@ function ask(title, fields, done, ok='Save'){
         v[n] = newAccount(name,bank,label,round(+open||0),round(+limit||0),asked); } }
     const err = await done(v); if (err){ db.accounts = before; return err===true ? undefined : say(err); } $('#dlg').close(); commit(); };   // true: the person said no, so the form stays open
   wireAccounts(f);
-  $('#dlg').showModal();
+  for (const g of f.querySelectorAll('.sg')){ const s = g.previousElementSibling, paint = () => { for (const b of g.children) b.setAttribute('aria-pressed',b.dataset.seg===s.value); };
+    for (const b of g.children) b.onclick = () => { if (b.dataset.seg!==s.value){ s.value = b.dataset.seg; s.dispatchEvent(new Event('change',{bubbles:true})); } }; s.addEventListener('change',paint); paint(); }
+  // Save shows the amount, and it is pale until there is one
+  const save = f.querySelector('.fb .primary'), amount = f.querySelector('input[name=amount]'), label = () => { if (!amount) return; const n = +amount.value; save.innerHTML = ok+(n>0?' '+money(n):''); save.classList.toggle('wait',!(n>0)); };
+  f.oninput = f.onchange = label; label();
+  [...f.querySelectorAll('input,select,button')].find(e=>!e.hidden && !e.closest('.fh'))?.setAttribute('autofocus','');   // so the first box is ready to type in, not the ×
+  $('#dlg').showModal(); $('#dlg').scrollTop = 0;
+  queueMicrotask(()=>{ label(); opened = formNow(); });   // after the form has been filled in by the code that opened it
 }
 
 function lockScreen(){
