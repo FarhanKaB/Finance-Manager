@@ -15,7 +15,7 @@ const baseCat = c => wasOf('cat', c) || c, baseShop = n => wasOf('shop', n) || n
 const ownCats = () => [CHARGES, ...Object.values(PEOPLE).map(p => p[1]).filter(Boolean)], isFixed = (c, s) => s ? c === CHARGES && CHARGE_SUBS.slice(0, 2).includes(s) : ownCats().includes(c);
 // changes one name in any set of data. x: { kind: 'shop' | 'sub' | 'cat', type, cat, from, to }. When "to" is there already, the two become one.
 function renameIn(d, x) {
-  const { kind, type = 'expense', cat, from, to } = x, low = lowName, is = (a, b) => low(a) === low(b), uses = [...d.tx, ...d.recurring, ...d.bills], kindOf = t => t.type || 'expense', lists = [d.cats, ...(d.imports || []).map(i => i.cats)];
+  const { kind, type = 'expense', cat, from, to } = x, low = lowName, is = (a, b) => low(a) === low(b), uses = [...d.tx, ...d.recurring, ...d.bills], lists = [d.cats, ...(d.imports || []).map(i => i.cats)];
   let joined = false;
   if (kind === 'shop') {
     for (const t of uses) for (const k of ['shop', 'via']) if (t[k] && is(t[k], from)) t[k] = to;
@@ -48,7 +48,7 @@ function nowCalled(kind, type, name, has) { let n = name; for (const x of db.ren
 // for a new name that is used already: may the two be put together?
 const joinAsk = (from, to) => sure(`You already have ${to}. Put ${from} and ${to} together?\n\nAll entries of ${from} will then say ${to}. Afterwards they cannot be told apart.`);
 let lastChange = null;   // for Undo, until something else is changed or the app is closed
-const usesOf = x => [...db.tx, ...db.recurring, ...db.bills].filter(t => x.kind === 'shop' ? [t.shop, t.via].some(n => n && lowName(n) === lowName(x.from)) : (t.type || 'expense') === x.type && t.category === (x.kind === 'cat' ? x.from : x.cat) && (x.kind === 'cat' || t.sub === x.from)).length;
+const usesOf = x => [...db.tx, ...db.recurring, ...db.bills].filter(t => x.kind === 'shop' ? [t.shop, t.via].some(n => n && lowName(n) === lowName(x.from)) : kindOf(t) === x.type && t.category === (x.kind === 'cat' ? x.from : x.cat) && (x.kind === 'cat' || t.sub === x.from)).length;
 function rename(x, before = JSON.stringify(db)) {
   const n = usesOf(x); renameIn(db, { id: uid(), at: Math.max(Date.now(), ...(db.renames || []).map(o => (o.at || 0) + 1)), ...x });
   if (filter.cat === x.from && x.kind === 'cat') filter.cat = x.to; if (filter.shop && x.kind === 'shop' && lowName(filter.shop) === lowName(x.from)) filter.shop = x.to;
@@ -222,7 +222,7 @@ const placeNamed = name => { const low = lowName(name); return !low ? '' : place
 const OLD_SHOPS = ['Pathao','foodpanda','Chaldal','Shwapno','Daraz','Aarong'], OLD_GIFTS = 'Gifts & donations';
 function splitShops(d) {
   const first = !d.items, cats = d.cats.expense, find = n => Object.keys(cats).find(c => lowName(c) === lowName(n)), old = n => OLD_SHOPS.find(s => lowName(s) === lowName(n));
-  const spent = [...(d.tx || []).filter(t => t.type === 'expense'), ...(d.recurring || []).filter(r => r.type === 'expense'), ...(d.bills || [])];
+  const spent = [...(d.tx || []).filter(t => kindOf(t) === 'expense'), ...(d.recurring || []).filter(r => r.type === 'expense'), ...(d.bills || [])];
   for (const x of spent) { const s = old(x.sub) || (!x.sub && old(x.brand)); if (!s || x.shop || (!first && x.sub && cats[x.category]?.includes(x.sub))) continue; x.shop = s; if (x.sub) x.sub = ''; x.brand = ''; }
   if (!first) { if (!Object.hasOwn(cats, OLD_GIFTS) && find('Gifts')) for (const x of spent) if (x.category === OLD_GIFTS) x.category = find('Gifts'); return; }
   for (const c of Object.keys(cats)) cats[c] = cats[c].filter(s => !old(s));
@@ -250,7 +250,7 @@ function splitCompanies(d, from, had) {
   const inCat = c => OLD_COMPANIES.filter(o => lowName(o[1]) === first('cat', c)), find = (c, s) => s ? inCat(c).find(o => [o[0], o[5]].some(n => n && lowName(n) === first('sub', s))) : undefined;
   // a name the person gave it stays, and it is remembered which company it is
   const nameOf = (o, s) => { if (!s || !Object.hasOwn(was, 'sub|' + lowName(s)) || lowName(s) === lowName(o[0])) return o[0]; d.was = { ...d.was, ['shop|' + lowName(s)]: o[0] }; return s; };
-  for (const x of [...(d.tx || []).filter(t => t.type === 'expense'), ...(d.recurring || []).filter(r => r.type === 'expense'), ...(d.bills || [])]) {
+  for (const x of [...(d.tx || []).filter(t => kindOf(t) === 'expense'), ...(d.recurring || []).filter(r => r.type === 'expense'), ...(d.bills || [])]) {
     const o = find(x.category, x.sub) || (!x.sub && x.brand ? inCat(x.category).find(o => o[4] === x.brand) : undefined), list = cats[x.category] || []; if (!o || x.shop || (!once && x.sub && list.includes(x.sub))) continue;
     x.shop = nameOf(o, x.sub); x.sub = o[2] && list.find(s => first('sub', s) === lowName(o[2])) || ''; x.brand = '';
   }
@@ -265,7 +265,7 @@ function splitCompanies(d, from, had) {
 // "Food, Kacchi at Foodi" becomes "Kacchi through Foodi", and WASA is now called Dhaka WASA. Entries are looked at every time, because a device with an older version can still send one.
 const OLD_APPS = ['foodpanda','foodi','pathao','shohoz','bdtickets','gozayaan','sharetrip'], WASA = 'WASA', DHAKA = 'Dhaka WASA';
 function splitApps(d, from) {
-  const is = (a, b) => lowName(a) === lowName(b), list = d.places ||= [], spent = [...(d.tx || []).filter(t => t.type === 'expense'), ...(d.recurring || []).filter(r => r.type === 'expense'), ...(d.bills || [])];
+  const is = (a, b) => lowName(a) === lowName(b), list = d.places ||= [], spent = [...(d.tx || []).filter(t => kindOf(t) === 'expense'), ...(d.recurring || []).filter(r => r.type === 'expense'), ...(d.bills || [])];
   if (from < 8) { const old = list.find(p => is(p.name, WASA)); if (old) d.places = list.some(p => is(p.name, DHAKA)) ? list.filter(p => p !== old) : list.map(p => p === old ? { ...p, id: placeId(DHAKA), name: DHAKA } : p); }
   for (const [k, v] of Object.entries(d.was || {})) if (v === WASA && k.startsWith('shop|')) d.was = { ...d.was, [k]: DHAKA };
   if (!d.places.some(p => is(p.name, WASA))) for (const x of spent) if (is(x.shop, WASA)) x.shop = DHAKA;
@@ -384,5 +384,5 @@ document.addEventListener('click', e => {
   if (act === 'undo-name' && undoBox()) { db = JSON.parse(lastChange.before); lastChange = null; commit(); }
   if (act === 'del-shop') { const p = places().find(p => p.id === id); if (p && sure(`Delete the shop ${p.name}?${usedBy(t => t.shop === p.name || t.via === p.name)}`)) { db.places = places().filter(x => x !== p); commit(); } }
   if (act === 'back-shops') { for (const p of goneShops()) keepPlace(db, p.name); commit(); }
-  if (act === 'del-sub') { const [type, c, ...rest] = id.split('|'), s = rest.join('|'); if (db.cats[type]?.[c]?.includes(s) && sure(`Delete ${s} from ${c}?${usedBy(t => t.category === c && t.sub === s && (!t.type || t.type === type))}`)) { db.cats[type][c] = db.cats[type][c].filter(x => x !== s); commit(); } }
+  if (act === 'del-sub') { const [type, c, ...rest] = id.split('|'), s = rest.join('|'); if (db.cats[type]?.[c]?.includes(s) && sure(`Delete ${s} from ${c}?${usedBy(t => t.category === c && t.sub === s && kindOf(t) === type)}`)) { db.cats[type][c] = db.cats[type][c].filter(x => x !== s); commit(); } }
 });
