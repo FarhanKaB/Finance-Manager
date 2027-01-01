@@ -284,8 +284,7 @@ function cleanWhere(v, old = {}) {
   return v;
 }
 const appGroup = c => APP_GROUPS[['Transport','Vacation','Entertainment'].includes(baseCat(c)) ? 1 : 0];
-const whereTag = t => t.shop || t.via ? `<small class="at-shop">${[t.shop && `${serviceOf(t.category) || isCompany(t.shop) ? 'with' : 'at'} ${shopTag(t.shop)}`, t.via && 'through ' + shopTag(t.via)].filter(Boolean).join(' · ')}</small>` : '';
-const whereText = t => [t.shop, t.via && 'through ' + t.via].filter(Boolean).map(x => ' · ' + esc(x)).join('');
+const whereText = t => esc([t.shop, t.via && 'via ' + t.via].filter(Boolean).join(' '));
 
 // ---------- choosing in a form ----------
 // A list with pictures and a search box. The ordinary select stays underneath and holds the value.
