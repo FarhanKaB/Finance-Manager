@@ -15,7 +15,7 @@
     for (const b of bar.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === tab);
     bar.querySelector('#more').classList.toggle('on', !['Dashboard', 'Transactions', 'Budgets'].includes(tab));
     for (const t of document.querySelectorAll('#view table')) {   // tables with buttons become cards on a narrow screen
-      const heads = [...t.querySelectorAll('th')].map(h => h.textContent); if (t.closest('.scroll,#list') || heads.at(-1) !== '') continue;
+      const heads = [...t.querySelectorAll('th')].map(h => h.textContent); if (t.closest('.scroll') || heads.at(-1) !== '') continue;
       t.classList.add('stack'); for (const r of t.rows) [...r.cells].forEach((c, i) => { if (c.tagName === 'TD') c.dataset.label = heads[i]; });
     }
     if (matchMedia('(hover:none)').matches) for (const x of document.querySelectorAll('#view .row>.mute')) if (/^Hover /.test(x.textContent)) x.remove();   // no mouse on a phone
