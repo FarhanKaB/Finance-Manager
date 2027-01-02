@@ -65,7 +65,7 @@ const views = {
     const used = name => sum(inMonth(month,'expense').filter(x=>x.category===name));
     const budgets = Object.entries(db.budgets).filter(([,v])=>v>0).slice(0,5).map(([c,v])=>`<div class="budget"><div class="row"><span class="name">${tile(c)}<b>${esc(c)}</b></span><span class="mute">${money(used(c))} of ${money(v)} ${statusPill(used(c),v,c)}</span></div>${prog(used(c),v,used(c)>v,c)}</div>`).join('');
     const line = (ic,title,sub,amount,cls='',action='',pic=tile(ic),link='') => `<div class="item" ${link}>${pic}<div>${esc(title)}<small>${sub}</small></div><b class="${cls}">${amount}</b>${action}</div>`;
-    const recent = [...db.tx,...loanMoves()].filter(x=>x.date<=now).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,6).map(x=>line(x.type==='transfer'?'transfer':pick(x), nameOf(x), [x.date===now?'Today':x.date===addDays(now,-1)?'Yesterday':dayText(x.date),whereText(x),x.account||x.type==='treat'?acctPath(x):''].filter(Boolean).join(' · '), signed(x), x.type==='income'?'good':x.type==='expense'&&isStatus()?'bad':'','',txTile(x),rowLink(x))).join('');
+    const recent = newestFirst(6).map(x=>line(x.type==='transfer'?'transfer':pick(x), nameOf(x), [x.date===now?'Today':x.date===addDays(now,-1)?'Yesterday':dayText(x.date),whereText(x),x.account||x.type==='treat'?acctPath(x):''].filter(Boolean).join(' · '), signed(x), x.type==='income'?'good':x.type==='expense'&&isStatus()?'bad':'','',txTile(x),rowLink(x))).join('');
     const due = dueBills();
     const daysTo = d => Math.round((parse(d)-parse(now))/864e5), soon = b => b.due>=now && daysTo(b.due)<=7;
     const dueNote = b => !isStatus() ? '' : b.due<now ? ' <span class="pill bad">Overdue</span>' : soon(b) ? ` <span class="pill warn">${daysTo(b.due)?`Due in ${daysTo(b.due)} day${daysTo(b.due)>1?'s':''}`:'Due today'}</span>` : '';
@@ -99,7 +99,7 @@ const views = {
     // a long time does not fit in the squares, so it shows the average and the highest day; days that have not come yet do not lower the average
     const long = daysIn(grid.from,grid.to)>62, most = Object.entries(byDay).sort((a,b)=>b[1]-a[1])[0], gone = within(today(),P) ? {from:P.from,to:today()} : P;
     const daily = !long ? heatmap(grid.from,grid.to,byDay,money,P.kind==='day'?P.from:'') : most ? `<div class="row"><span class="mute">Average a day</span><b>${money(sum(inTime(gone,'expense'))/daysIn(gone.from,gone.to))}</b></div><div class="row"><span class="mute">Highest, ${onDay(most[0])}</span><b>${money(most[1])}</b></div><div class="row"><span class="mute">Days with spending</span><b>${Object.keys(byDay).length} of ${daysIn(P.from,P.to)}</b></div>` : `<p class="mute">No spending ${WHEN[P.kind]}.</p>`;
-    const recent = [...db.tx,...loanMoves()].filter(x=>x.date<=today()).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,6);
+    const recent = newestFirst(6);
     const tips = [];
     for (const [c,b] of Object.entries(db.budgets)){ const v=sum(inMonth(month,'expense').filter(x=>x.category===c)); if (v>b) tips.push(`${esc(c)} is over budget by ${money(v-b)}${budgetMonth(P).replace(',',' in')}.`); }
     if (inc && exp>inc && P.kind!=='day') tips.push(`Expenses are higher than income ${WHEN[P.kind]}.`);
@@ -267,6 +267,10 @@ const signed = t => (t.type==='income'?'+':t.type==='expense'?'-':'')+money(t.am
 // the category of an entry, with its item when the entry has a name of its own
 const sortOf = t => t.type==='transfer' ? 'Between your accounts' : [t.category,t.sub].filter(x=>x && x!==nameOf(t)).join(' › ') || ({income:'Income',expense:'Expense'}[t.type]||'');
 const txTile = t => tile(t.type==='transfer'?'transfer':pick(t));
+// When an entry was added, read from its id (see uid). An automatic one has no time and counts as the start of its day. A repayment keeps its time itself (at); the ones from before 2 January 2027 have none.
+const addedAt = t => { const m = /^(?:loan-)?([0-9a-z]{8})[0-9a-z]{5}(?:-fee|-0)?$/.exec(t.id), at = m ? parseInt(m[1],36) : 0; return at>15e11 && at<Date.now()+864e5 ? at : t.at||0; };
+// The last n entries up to today, the one that was added last first
+const newestFirst = n => [...db.tx,...loanMoves()].filter(t=>t.date<=today()).map((t,i)=>({t,i,at:addedAt(t)})).sort((a,b)=>b.t.date.localeCompare(a.t.date)||(a.at===b.at?0:b.at-a.at)||b.i-a.i).slice(0,n).map(x=>x.t);
 const findTx = id => db.tx.find(t=>t.id===id) || loanMoves().find(t=>t.id===id);
 // After the panel of an entry closes, a thin frame shows for a moment which entry it was. An edit draws the page again, so a new row goes on from where the frame was.
 const SEEN_MS = 1700; let openTx = null, seen = null;
@@ -391,7 +395,7 @@ const openLoans = dir => db.loans.filter(l=>l.dir===dir&&owing(l)>0).sort((a,b)=
 // a repayment is only offered when there is something to pay back
 const howOpts = () => Object.entries(HOW).filter(([k])=>!LOAN_HOW[k]?.[1]||openLoans(LOAN_HOW[k][0]).length);
 // loans and repayments as lines for the lists
-const loanMoves = () => db.loans.flatMap(l=>{ const lent = l.dir==='lent', line = (x,title,i) => ({id:`loan-${l.id}-${i}`,date:x.date,type:'loan',category:'Lent & borrowed',account:x.account,amount:x.amount,title,note:x.note||''});
+const loanMoves = () => db.loans.flatMap(l=>{ const lent = l.dir==='lent', line = (x,title,i) => ({id:`loan-${l.id}-${i}`,date:x.date,type:'loan',category:'Lent & borrowed',account:x.account,amount:x.amount,title,note:x.note||'',...(i&&x.at?{at:x.at}:{})});
   return [line(l,(lent?'Lent to ':'Borrowed from ')+l.person,0),...l.payments.map((x,i)=>line(x,lent?l.person+' paid me back':'Paid back '+l.person,i+1))]; });
 const howOf = (from,to) => acct(from)?.kind==='cash' ? 'in' : acct(to)?.kind==='cash' ? 'out' : 'own';
 function wireHow(id){
@@ -480,7 +484,7 @@ function editTx(t={type:'expense',date:today(),account:db.accounts[0].id},id='')
     if (loan){ const amount = +v.amount; if (!loan[1] && !who) return 'Type the name of the person.';
       if (loan[1]){ if (!old) return 'Choose who it is for.'; if (amount>owing(old)) return 'That is more than what is outstanding.'; if (v.date<old.date) return EARLY; }
       const short = lacks([[v.account,person[0]==='expense'?-amount:amount,v.date],...fee]); if (short) return short;
-      if (loan[1]) old.payments.push({amount,date:v.date,account:v.account,...(v.note.trim()?{note:v.note.trim()}:{})});
+      if (loan[1]) old.payments.push({at:Date.now(),amount,date:v.date,account:v.account,...(v.note.trim()?{note:v.note.trim()}:{})});
       else db.loans.push({id:uid(),dir:loan[0],person:who,amount,date:v.date,account:v.account,note:v.note.trim(),payments:[]});
       if (cost) saveFee({id:uid(),type:'loan',account:v.account,date:v.date,note:'loan · '+(old?old.person:who)},cost);
       showDate(v.date); return; }
@@ -907,7 +911,7 @@ document.addEventListener('click', async e => {
   if (act==='del-repay'){ const [l,i] = id.split('|'), loan = db.loans.find(o=>o.id===l), x = loan?.payments[i], short = x ? lacks([],[lentMoves(loan)[+i+1]]) : ''; if (short) return say('This cannot be removed yet. '+short+' '+FIRST); if (x && sure(`Remove this repayment of ${db.currency}${x.amount.toLocaleString('en-IN')}?`)){ db.loans.find(o=>o.id===l).payments.splice(i,1); commit(); } }
   if (act==='repay'){ const l=find(db.loans);
     ask(l.dir==='lent'?`${esc(l.person)} pays me back`:`I pay back ${esc(l.person)}`,[{name:'account',label:l.dir==='lent'?'Paid to me into':'I paid from',value:l.account||db.accounts[0].id,options:[...accountOpts(),['','Old payment, already in my balances']]},amountField(owing(l)),{name:'date',label:'Date',type:'date',value:today()}],
-      v=>{ if (+v.amount>owing(l)) return 'That is more than what is outstanding.'; if (v.date<l.date) return EARLY; if (l.dir==='borrowed' && noAccount(v)) return NO_ACCOUNT; const short = lacks([[v.account,l.dir==='lent'?+v.amount:-v.amount,v.date]]); if (short) return short; l.payments.push({...v,amount:+v.amount}); }); }
+      v=>{ if (+v.amount>owing(l)) return 'That is more than what is outstanding.'; if (v.date<l.date) return EARLY; if (l.dir==='borrowed' && noAccount(v)) return NO_ACCOUNT; const short = lacks([[v.account,l.dir==='lent'?+v.amount:-v.amount,v.date]]); if (short) return short; l.payments.push({...v,amount:+v.amount,at:Date.now()}); }); }
   if (act==='add-cat') ask('New category',[{name:'name',label:'Name',length:40}], v=>{ const n=v.name.trim(); if (!n || n in {} || n.includes('|')) return 'Choose a different name.'; if (Object.keys(db.cats[id]).some(c=>low(c)===low(n))) return 'You already have this category.'; db.cats[id][n]=[]; });
   if (act==='add-sub'){ const [type,c]=id.split('|'); ask('New item in '+esc(c),[{name:'name',label:'Name',length:40}], v=>{ const n=v.name.trim(); if (!n) return 'Type a name.'; if (db.cats[type][c].some(s=>low(s)===low(n))) return 'This is already in the list.'; db.cats[type][c].push(n); }); }
   if (act==='del-cat'){ const [type,c]=id.split('|'); if (Object.keys(db.cats[type]).length>1 && sure(`Delete the category ${c}?${type==='expense' && db.budgets[c]>0 ? `\n\nIts monthly budget of ${plain(db.budgets[c])} will be deleted too.` : ''}${usedBy(t=>t.category===c && kindOf(t)===type)}`)){ delete db.cats[type][c]; if (type==='expense') delete db.budgets[c]; commit(); } }
